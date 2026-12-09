@@ -25,6 +25,8 @@ const library: Library = {
   scan_found: 0,
   probe_done: 0,
   probe_total: 0,
+  tracked_count: 0,
+  untracked_count: 0,
 };
 
 const file: MediaFile = {
@@ -53,6 +55,7 @@ const file: MediaFile = {
   subtitle_languages: ["eng"],
   audio_count: 3,
   subtitle_count: 12,
+  owner_state: "",
 };
 
 const facets = {
@@ -116,6 +119,7 @@ describe("filesPath", () => {
       resolution: "",
       videoCodec: "",
       hdr: "",
+      owner: "",
       sort: "path",
       order: "asc",
     } as const;
@@ -268,6 +272,24 @@ describe("BrowsePage", () => {
         fileRequests(fetchMock).some(
           (u) => u.includes("sort=size") && u.includes("order=desc"),
         ),
+      ).toBe(true),
+    );
+  });
+
+  it("marks untracked videos and filters by it", async () => {
+    const fetchMock = renderWith(() => ({
+      files: [{ ...file, owner_state: "untracked" }],
+      total: 1,
+      total_bytes: 10,
+    }));
+    expect(await screen.findByText("Untracked")).toBeInTheDocument();
+    await userEvent.selectOptions(
+      screen.getByLabelText("Tracked or not"),
+      "untracked",
+    );
+    await waitFor(() =>
+      expect(
+        fileRequests(fetchMock).some((u) => u.includes("owner=untracked")),
       ).toBe(true),
     );
   });

@@ -77,6 +77,9 @@ type Scanner struct {
 
 	wake chan struct{}
 
+	// afterWalk runs once the folders are listed, before track details.
+	afterWalk func(context.Context)
+
 	// prober reads track details; nil leaves that stage out.
 	prober       Prober
 	probeWorkers int
@@ -93,6 +96,11 @@ func New(db *sql.DB, checker sources.Checker, stall time.Duration, logger *slog.
 		logger: logger, now: time.Now, status: map[string]Status{}, wake: make(chan struct{}, 1),
 	}
 }
+
+// SetAfterWalk sets a step to run in each pass once every library's
+// files are listed (comparing them with what the owning apps track).
+// Call it before Run.
+func (s *Scanner) SetAfterWalk(fn func(context.Context)) { s.afterWalk = fn }
 
 // Wake asks the background loop to scan every library now.
 func (s *Scanner) Wake() {
@@ -165,6 +173,9 @@ func (s *Scanner) ScanAll(ctx context.Context) {
 			s.logger.Info("scan finished", "library", lib.Name, "found", out.Found, "added", out.Added,
 				"changed", out.Changed, "missing", out.Missing, "removed", out.Removed)
 		}
+	}
+	if s.afterWalk != nil && ctx.Err() == nil {
+		s.afterWalk(ctx)
 	}
 	// Track details come after every library is listed, so the lists
 	// appear without waiting for ffprobe.

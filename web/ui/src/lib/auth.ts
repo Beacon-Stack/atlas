@@ -7,7 +7,11 @@
 
 export const LOGIN_PATH = "/login";
 
-const AUTH_ENDPOINTS = ["/api/v1/auth/login", "/api/v1/auth/logout", "/api/v1/auth/status"];
+const AUTH_ENDPOINTS = [
+  "/api/v1/auth/login",
+  "/api/v1/auth/logout",
+  "/api/v1/auth/status",
+];
 
 export interface AuthStatus {
   authenticated: boolean;
@@ -19,7 +23,8 @@ export interface AuthStatus {
 
 export async function getAuthStatus(): Promise<AuthStatus> {
   const res = await fetch("/api/v1/auth/status");
-  if (!res.ok) throw new Error(`Could not check sign-in status (HTTP ${res.status}).`);
+  if (!res.ok)
+    throw new Error(`Could not check sign-in status (HTTP ${res.status}).`);
   return (await res.json()) as AuthStatus;
 }
 
@@ -30,7 +35,9 @@ export async function login(username: string, password: string): Promise<void> {
     body: JSON.stringify({ username, password }),
   });
   if (res.status === 401) {
-    const body = (await res.json().catch(() => null)) as { detail?: string } | null;
+    const body = (await res.json().catch(() => null)) as {
+      detail?: string;
+    } | null;
     throw new Error(body?.detail || "Incorrect username or password.");
   }
   if (!res.ok) throw new Error(`Login failed (HTTP ${res.status}).`);
@@ -59,7 +66,10 @@ export function safeNextPath(next: string | null): string {
   } catch {
     return "/";
   }
-  if (url.origin !== window.location.origin || url.pathname.startsWith(LOGIN_PATH)) {
+  if (
+    url.origin !== window.location.origin ||
+    url.pathname.startsWith(LOGIN_PATH)
+  ) {
     return "/";
   }
   return url.pathname + url.search + url.hash;
@@ -67,7 +77,12 @@ export function safeNextPath(next: string | null): string {
 
 function requestPath(input: RequestInfo | URL): string | null {
   try {
-    const raw = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+    const raw =
+      typeof input === "string"
+        ? input
+        : input instanceof URL
+          ? input.href
+          : input.url;
     const url = new URL(raw, window.location.origin);
     return url.origin === window.location.origin ? url.pathname : null;
   } catch {
@@ -92,7 +107,9 @@ export function installAuthRedirect(): void {
         window.location.pathname !== LOGIN_PATH
       ) {
         const next = window.location.pathname + window.location.search;
-        window.location.assign(`${LOGIN_PATH}?next=${encodeURIComponent(next)}`);
+        window.location.assign(
+          `${LOGIN_PATH}?next=${encodeURIComponent(next)}`,
+        );
       }
     }
     return res;

@@ -163,3 +163,23 @@ export function languageList(tags: string[], max = 2): string {
   const shown = tags.slice(0, max).map(languageLabel).join(", ");
   return tags.length > max ? `${shown} +${tags.length - max}` : shown;
 }
+
+/** "Heat (1995)", or "The Wire (2002) · S01E02 · The Detail" for an episode. */
+export function trackedAs(f: {
+  owner_title?: string;
+  owner_year?: number;
+  season?: number;
+  episode?: number;
+  episode_title?: string;
+}): string {
+  if (!f.owner_title) return "";
+  const parts = [
+    f.owner_year ? `${f.owner_title} (${f.owner_year})` : f.owner_title,
+  ];
+  if (f.season !== undefined && f.episode !== undefined) {
+    const two = (n: number) => String(n).padStart(2, "0");
+    parts.push(`S${two(f.season)}E${two(f.episode)}`);
+    if (f.episode_title) parts.push(f.episode_title);
+  }
+  return parts.join(" · ");
+}

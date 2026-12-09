@@ -10,6 +10,7 @@ import {
   hdrLabel,
   languageLabel,
   subtitleCodecLabel,
+  trackedAs,
   videoCodecLabel,
 } from "@/lib/media";
 import StatusPill from "@/components/StatusPill";
@@ -290,6 +291,17 @@ export default function FileDetailPage() {
           <Fact label="Library">{library?.name}</Fact>
           <Fact label="Folder">{folder}</Fact>
           <Fact label="Kind">{classLabel[f.class]}</Fact>
+          {f.owner_state === "tracked" && (
+            <Fact label={`Tracked by ${library?.source_name ?? "its app"} as`}>
+              {trackedAs(f)}
+            </Fact>
+          )}
+          {f.owner_state === "untracked" && (
+            <Fact label="Tracked">
+              No. {library?.source_name ?? "The owning app"} has no record of
+              this file.
+            </Fact>
+          )}
           <Fact label="Size">{formatBytes(f.size_bytes)}</Fact>
           <Fact label="Modified">{formatDate(f.modified_at, true)}</Fact>
           <Fact label="First seen by Atlas">

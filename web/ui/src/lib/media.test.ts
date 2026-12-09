@@ -6,6 +6,7 @@ import {
   durationLabel,
   languageLabel,
   languageList,
+  trackedAs,
   videoCodecLabel,
 } from "./media";
 
@@ -47,5 +48,24 @@ describe("media labels", () => {
       "English, French +2",
     );
     expect(languageList(["eng"])).toBe("English");
+  });
+
+  it("says what a file is tracked as", () => {
+    expect(trackedAs({ owner_title: "Heat", owner_year: 1995 })).toBe(
+      "Heat (1995)",
+    );
+    expect(
+      trackedAs({
+        owner_title: "The Wire",
+        owner_year: 2002,
+        season: 1,
+        episode: 2,
+        episode_title: "The Detail",
+      }),
+    ).toBe("The Wire (2002) · S01E02 · The Detail");
+    expect(trackedAs({ owner_title: "Specials", season: 0, episode: 12 })).toBe(
+      "Specials · S00E12",
+    );
+    expect(trackedAs({})).toBe("");
   });
 });

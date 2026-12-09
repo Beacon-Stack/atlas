@@ -52,6 +52,14 @@ type fileBody struct {
 	SubtitleLanguages []string `json:"subtitle_languages" doc:"Distinct language tags of the subtitle tracks inside the file"`
 	AudioCount        int64    `json:"audio_count"`
 	SubtitleCount     int64    `json:"subtitle_count"`
+
+	// What the app that owns the library says about the file.
+	OwnerState   string `json:"owner_state" enum:",tracked,untracked" doc:"tracked: the owning app has a record with this exact path. untracked: it has none. Empty: not compared yet, or not a video"`
+	OwnerTitle   string `json:"owner_title,omitempty" doc:"The movie or series the app tracks the file as"`
+	OwnerYear    int64  `json:"owner_year,omitempty"`
+	Season       *int64 `json:"season,omitempty" doc:"Episodes only"`
+	Episode      *int64 `json:"episode,omitempty" doc:"Episodes only"`
+	EpisodeTitle string `json:"episode_title,omitempty"`
 }
 
 type streamBody struct {
@@ -102,6 +110,8 @@ func toFileBody(f browse.File) fileBody {
 		AudioProfile: f.AudioProfile, AudioChannels: f.AudioChannels, Atmos: f.Atmos,
 		AudioLanguages: f.AudioLangs, SubtitleLanguages: f.SubtitleLangs,
 		AudioCount: f.AudioCount, SubtitleCount: f.SubtitleCount,
+		OwnerState: f.OwnerState, OwnerTitle: f.OwnerTitle, OwnerYear: f.OwnerYear,
+		Season: f.Season, Episode: f.Episode, EpisodeTitle: f.EpisodeTitle,
 	}
 	if f.MissingSince != nil {
 		b.MissingSince = *f.MissingSince
@@ -117,6 +127,7 @@ type filesInput struct {
 	Resolution string `query:"resolution" enum:"2160p,1080p,720p,576p,480p,SD" doc:"Only videos of this resolution"`
 	VideoCodec string `query:"video_codec" maxLength:"40" doc:"Only videos with this codec, as ffprobe names it"`
 	HDR        string `query:"hdr" enum:"any,none,dv,hdr10,hlg" doc:"any: every HDR video. none: videos known to have no HDR"`
+	Owner      string `query:"owner" enum:"tracked,untracked" doc:"tracked: only files the owning app has a record for. untracked: only videos it has none for"`
 	Probe      string `query:"probe" enum:"failed" doc:"failed: only videos that could not be read"`
 	Sort       string `query:"sort" enum:"path,name,size,duration,bitrate" default:"path"`
 	Order      string `query:"order" enum:"asc,desc" default:"asc"`
@@ -169,7 +180,7 @@ func RegisterFilesRoutes(api huma.API, deps FilesDeps) {
 	}, func(ctx context.Context, in *filesInput) (*filesOutput, error) {
 		page, err := browse.List(ctx, deps.DB, browse.Filter{
 			LibraryID: in.LibraryID, Class: in.Class, Query: in.Query, Missing: in.Missing,
-			Resolution: in.Resolution, VideoCodec: in.VideoCodec, HDR: in.HDR, Probe: in.Probe,
+			Resolution: in.Resolution, VideoCodec: in.VideoCodec, HDR: in.HDR, Probe: in.Probe, Owner: in.Owner,
 			Sort: in.Sort, Desc: in.Order == "desc", Cursor: in.Cursor, Limit: in.Limit,
 		})
 		switch {

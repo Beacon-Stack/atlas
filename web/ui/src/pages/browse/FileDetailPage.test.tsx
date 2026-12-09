@@ -32,6 +32,7 @@ const file: MediaFile = {
   subtitle_languages: ["eng", "fre"],
   audio_count: 2,
   subtitle_count: 2,
+  owner_state: "",
 };
 
 const track = {
@@ -166,6 +167,28 @@ describe("FileDetailPage", () => {
       .closest("section")!;
     expect(within(subs).getByText("PGS")).toBeInTheDocument();
     expect(within(subs).getByText("French")).toBeInTheDocument();
+  });
+
+  it("says what the owning app tracks the file as, or that it does not", async () => {
+    renderWith({
+      file: {
+        ...file,
+        owner_state: "tracked",
+        owner_title: "Conan the Barbarian",
+        owner_year: 1982,
+      },
+      streams,
+    });
+    expect(
+      await screen.findByText("Conan the Barbarian (1982)"),
+    ).toBeInTheDocument();
+  });
+
+  it("says when no app tracks the file", async () => {
+    renderWith({ file: { ...file, owner_state: "untracked" }, streams });
+    expect(
+      await screen.findByText(/has no record of\s+this file/),
+    ).toBeInTheDocument();
   });
 
   it("says so when the file could not be read", async () => {

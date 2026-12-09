@@ -136,7 +136,7 @@ func (q *Queries) DeleteStreamsByFile(ctx context.Context, fileID string) error 
 }
 
 const getFile = `-- name: GetFile :one
-SELECT id, library_id, path, rel_path, dir, name, ext, class, size_bytes, mtime_ns, dev, inode, nlink, first_seen_at, last_seen_at, missing_since, probe_state, probed_at, probe_error, container, duration_ms, bitrate, chapter_count, video_codec, width, height, resolution, hdr, bit_depth, fps, audio_codec, audio_profile, audio_channels, atmos, audio_langs, subtitle_langs, audio_count, subtitle_count FROM files WHERE id = ?
+SELECT id, library_id, path, rel_path, dir, name, ext, class, size_bytes, mtime_ns, dev, inode, nlink, first_seen_at, last_seen_at, missing_since, probe_state, probed_at, probe_error, container, duration_ms, bitrate, chapter_count, video_codec, width, height, resolution, hdr, bit_depth, fps, audio_codec, audio_profile, audio_channels, atmos, audio_langs, subtitle_langs, audio_count, subtitle_count, owner_state, owner_file_id, owner_title_id, owner_title, owner_year, season, episode, episode_title FROM files WHERE id = ?
 `
 
 func (q *Queries) GetFile(ctx context.Context, id string) (File, error) {
@@ -181,6 +181,14 @@ func (q *Queries) GetFile(ctx context.Context, id string) (File, error) {
 		&i.SubtitleLangs,
 		&i.AudioCount,
 		&i.SubtitleCount,
+		&i.OwnerState,
+		&i.OwnerFileID,
+		&i.OwnerTitleID,
+		&i.OwnerTitle,
+		&i.OwnerYear,
+		&i.Season,
+		&i.Episode,
+		&i.EpisodeTitle,
 	)
 	return i, err
 }

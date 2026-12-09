@@ -43,6 +43,14 @@ type File struct {
 	SubtitleLangs string  `json:"subtitleLangs"`
 	AudioCount    int64   `json:"audioCount"`
 	SubtitleCount int64   `json:"subtitleCount"`
+	OwnerState    string  `json:"ownerState"`
+	OwnerFileID   string  `json:"ownerFileId"`
+	OwnerTitleID  string  `json:"ownerTitleId"`
+	OwnerTitle    string  `json:"ownerTitle"`
+	OwnerYear     int64   `json:"ownerYear"`
+	Season        *int64  `json:"season"`
+	Episode       *int64  `json:"episode"`
+	EpisodeTitle  string  `json:"episodeTitle"`
 }
 
 type FileProbeRaw struct {
@@ -71,16 +79,33 @@ type Library struct {
 	LastScanError     string  `json:"lastScanError"`
 }
 
+type OwnerRecord struct {
+	SourceID     string `json:"sourceId"`
+	OwnerFileID  string `json:"ownerFileId"`
+	Path         string `json:"path"`
+	SizeBytes    int64  `json:"sizeBytes"`
+	TitleID      string `json:"titleId"`
+	Title        string `json:"title"`
+	Year         int64  `json:"year"`
+	Season       *int64 `json:"season"`
+	Episode      *int64 `json:"episode"`
+	EpisodeTitle string `json:"episodeTitle"`
+	Quality      string `json:"quality"`
+}
+
 type Source struct {
-	ID             string  `json:"id"`
-	PulseServiceID string  `json:"pulseServiceId"`
-	Name           string  `json:"name"`
-	Kind           string  `json:"kind"`
-	ApiUrl         string  `json:"apiUrl"`
-	Status         string  `json:"status"`
-	LastSyncedAt   *string `json:"lastSyncedAt"`
-	CreatedAt      string  `json:"createdAt"`
-	UpdatedAt      string  `json:"updatedAt"`
+	ID              string  `json:"id"`
+	PulseServiceID  string  `json:"pulseServiceId"`
+	Name            string  `json:"name"`
+	Kind            string  `json:"kind"`
+	ApiUrl          string  `json:"apiUrl"`
+	Status          string  `json:"status"`
+	LastSyncedAt    *string `json:"lastSyncedAt"`
+	CreatedAt       string  `json:"createdAt"`
+	UpdatedAt       string  `json:"updatedAt"`
+	RecordsSyncedAt *string `json:"recordsSyncedAt"`
+	RecordsError    string  `json:"recordsError"`
+	RecordCount     int64   `json:"recordCount"`
 }
 
 type Stream struct {

@@ -11,8 +11,9 @@ space goes.
 
 **Status: early.** Atlas lists your libraries, scans every file in them,
 reads each video's tracks (resolution, codec, HDR, every audio and
-subtitle track) and lets you browse and filter the result. It does not yet
-match files to Pilot and Prism or find duplicates.
+subtitle track), says which files Pilot and Prism track and which they do
+not, and lets you browse and filter the result. It does not yet find
+duplicates or change any file.
 
 Atlas does not change files. The library is mounted read-only.
 

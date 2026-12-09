@@ -12,19 +12,28 @@ describe("safeNextPath", () => {
 
   // Browsers turn "\\" into "/" and drop tabs/newlines when resolving a URL,
   // so each of these used to pass the "//" check and redirect off-site.
-  it.each(["/\\evil.example", "/\\/evil.example", "/\t/evil.example", "/\n/evil.example", "\\/evil.example", "/\r/evil.example"])(
-    "rejects the off-site redirect %j",
-    (next) => {
-      expect(safeNextPath(next)).toBe("/");
-    },
-  );
+  it.each([
+    "/\\evil.example",
+    "/\\/evil.example",
+    "/\t/evil.example",
+    "/\n/evil.example",
+    "\\/evil.example",
+    "/\r/evil.example",
+  ])("rejects the off-site redirect %j", (next) => {
+    expect(safeNextPath(next)).toBe("/");
+  });
 
-  it.each([null, "", "https://evil.example/", "//evil.example/x", "evil", "/login", "/login?next=/x"])(
-    "falls back to / for %s",
-    (next) => {
-      expect(safeNextPath(next)).toBe("/");
-    },
-  );
+  it.each([
+    null,
+    "",
+    "https://evil.example/",
+    "//evil.example/x",
+    "evil",
+    "/login",
+    "/login?next=/x",
+  ])("falls back to / for %s", (next) => {
+    expect(safeNextPath(next)).toBe("/");
+  });
 });
 
 describe("installAuthRedirect", () => {
@@ -55,7 +64,9 @@ describe("installAuthRedirect", () => {
   it("redirects to /login with next on an API 401", async () => {
     install(401);
     await window.fetch("/api/v1/series");
-    expect(assign).toHaveBeenCalledWith("/login?next=" + encodeURIComponent("/settings/indexers?x=1"));
+    expect(assign).toHaveBeenCalledWith(
+      "/login?next=" + encodeURIComponent("/settings/indexers?x=1"),
+    );
   });
 
   it("does not redirect on a failed login attempt", async () => {

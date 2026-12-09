@@ -2,6 +2,7 @@ package v1
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"net/http"
 	"time"
@@ -10,6 +11,7 @@ import (
 
 	"github.com/beacon-stack/atlas/internal/core/scan"
 	"github.com/beacon-stack/atlas/internal/core/sources"
+	dbgen "github.com/beacon-stack/atlas/internal/db/generated"
 )
 
 type sourceBody struct {
@@ -20,6 +22,11 @@ type sourceBody struct {
 	Status       string `json:"status" doc:"Pulse's view of the app (online, degraded, offline, unknown), or unregistered once Pulse no longer lists it"`
 	LastSyncedAt string `json:"last_synced_at,omitempty" doc:"When Atlas last read its libraries, RFC3339 UTC"`
 	SyncError    string `json:"sync_error,omitempty" doc:"Why the last read of its libraries failed"`
+	// Its list of tracked files, which Atlas compares with the disk.
+	RecordsSyncedAt    string `json:"records_synced_at,omitempty" doc:"When Atlas last read the complete list of files the app tracks, RFC3339 UTC"`
+	RecordsError       string `json:"records_error,omitempty" doc:"Why the last read of that list failed. The previous list stays in use"`
+	RecordCount        int64  `json:"record_count" doc:"Files the app tracks, as of records_synced_at"`
+	RecordsWithoutFile int64  `json:"records_without_file" doc:"Of those, files Atlas did not find on disk"`
 }
 
 type libraryBody struct {
@@ -47,6 +54,11 @@ type libraryBody struct {
 	ScanStage     string `json:"scan_stage,omitempty" enum:"files,details" doc:"files: listing the folder. details: reading each video's tracks"`
 	ProbeDone     int    `json:"probe_done" doc:"Videos read so far in the details stage"`
 	ProbeTotal    int    `json:"probe_total" doc:"Videos the details stage has to read"`
+	// How the files compare with what the owning app tracks.
+	TrackedCount   int64  `json:"tracked_count" doc:"Files the owning app has a record for"`
+	UntrackedCount int64  `json:"untracked_count" doc:"Videos the owning app has no record for"`
+	OwnershipAt    string `json:"ownership_at,omitempty" doc:"When the two counts were last worked out, RFC3339 UTC"`
+	OwnershipError string `json:"ownership_error,omitempty" doc:"Why the last comparison could not be made; the counts are from the one before"`
 }
 
 type libraryIDInput struct {
@@ -75,6 +87,8 @@ type SourcesDeps struct {
 	PulseEnabled func() bool
 	// Scanner reports running scans. Nil leaves scan state out.
 	Scanner *scan.Scanner
+	// DB is read for ownership counts. Nil leaves them out.
+	DB *sql.DB
 }
 
 // RegisterSourcesRoutes registers the source and library endpoints.
@@ -85,12 +99,26 @@ func RegisterSourcesRoutes(api huma.API, deps SourcesDeps) {
 			return nil, huma.Error500InternalServerError("could not read the sources")
 		}
 		last := deps.Sources.Last()
+		orphaned := map[string]int64{}
+		if deps.DB != nil {
+			counts, err := dbgen.New(deps.DB).CountRecordsWithoutFile(ctx)
+			if err != nil {
+				return nil, huma.Error500InternalServerError("could not count the records")
+			}
+			for _, c := range counts {
+				orphaned[c.SourceID] = c.Records
+			}
+		}
 		out := &sourcesOutput{}
 		out.Body.Sources = make([]sourceBody, 0, len(rows))
 		for _, r := range rows {
 			b := sourceBody{ID: r.ID, Name: r.Name, Kind: r.Kind, APIURL: r.ApiUrl, Status: r.Status, SyncError: last.SourceErrors[r.ID]}
 			if r.LastSyncedAt != nil {
 				b.LastSyncedAt = *r.LastSyncedAt
+			}
+			b.RecordsError, b.RecordCount, b.RecordsWithoutFile = r.RecordsError, r.RecordCount, orphaned[r.ID]
+			if r.RecordsSyncedAt != nil {
+				b.RecordsSyncedAt = *r.RecordsSyncedAt
 			}
 			out.Body.Sources = append(out.Body.Sources, b)
 		}
@@ -144,6 +172,27 @@ func RegisterSourcesRoutes(api huma.API, deps SourcesDeps) {
 		if err != nil {
 			return nil, huma.Error500InternalServerError("could not read the libraries")
 		}
+		records := map[string]dbgen.Source{}
+		for _, src := range srcs {
+			records[src.ID] = src
+		}
+		type ownerCounts struct{ tracked, untracked int64 }
+		owned := map[string]ownerCounts{}
+		if deps.DB != nil {
+			counts, err := dbgen.New(deps.DB).CountOwnerStatesByLibrary(ctx)
+			if err != nil {
+				return nil, huma.Error500InternalServerError("could not count the files")
+			}
+			for _, c := range counts {
+				oc := owned[c.LibraryID]
+				if c.OwnerState == "tracked" {
+					oc.tracked = c.Files
+				} else {
+					oc.untracked = c.Files
+				}
+				owned[c.LibraryID] = oc
+			}
+		}
 		var scanning map[string]scan.Status
 		if deps.Scanner != nil {
 			scanning = deps.Scanner.Statuses()
@@ -161,6 +210,11 @@ func RegisterSourcesRoutes(api huma.API, deps SourcesDeps) {
 			}
 			if r.LastScanAt != nil {
 				b.LastScanAt = *r.LastScanAt
+			}
+			b.TrackedCount, b.UntrackedCount = owned[r.ID].tracked, owned[r.ID].untracked
+			b.OwnershipError = records[r.SourceID].RecordsError
+			if at := records[r.SourceID].RecordsSyncedAt; at != nil {
+				b.OwnershipAt = *at
 			}
 			if r.OwnerMissingSince != nil {
 				b.OwnerMissingSince = *r.OwnerMissingSince

@@ -155,12 +155,21 @@ function FileRow({
         {folder && (
           <div style={{ ...muted, overflowWrap: "anywhere" }}>{folder}</div>
         )}
-        {(file.missing_since || file.link_count > 1) && (
+        {(file.missing_since ||
+          file.link_count > 1 ||
+          file.owner_state === "untracked") && (
           <div
             style={{ display: "flex", flexWrap: "wrap", gap: 6, marginTop: 4 }}
           >
             {file.missing_since && (
               <StatusPill tone="warn">Not found in the last scan</StatusPill>
+            )}
+            {file.owner_state === "untracked" && (
+              <span
+                title={`${libraryName ? `The app that owns ${libraryName}` : "The owning app"} has no record of this file.`}
+              >
+                <StatusPill tone="idle">Untracked</StatusPill>
+              </span>
             )}
             {file.link_count > 1 && (
               <span title="This file has more than one name on disk, usually because the download is still being shared. Removing this name alone frees no space.">
@@ -217,6 +226,7 @@ export default function BrowsePage() {
   const [resolution, setResolution] = useState("");
   const [videoCodec, setVideoCodec] = useState("");
   const [hdr, setHdr] = useState("");
+  const [owner, setOwner] = useState("");
   const [sortKey, setSortKey] = useState("path:asc");
   const [typed, setTyped] = useState("");
   const [query, setQuery] = useState("");
@@ -238,6 +248,7 @@ export default function BrowsePage() {
     resolution,
     videoCodec,
     hdr,
+    owner,
     sort,
     order,
   });
@@ -252,7 +263,8 @@ export default function BrowsePage() {
     query.trim() !== "" ||
     resolution !== "" ||
     videoCodec !== "" ||
-    hdr !== "";
+    hdr !== "" ||
+    owner !== "";
   const neverScanned = libs.length > 0 && libs.every((l) => !l.last_scan_at);
   const scanning = libs.some((l) => l.scanning);
 
@@ -284,8 +296,8 @@ export default function BrowsePage() {
       >
         <input
           type="search"
-          aria-label="Search file names"
-          placeholder="Search file names"
+          aria-label="Search file names and titles"
+          placeholder="Search file names and titles"
           value={typed}
           onChange={(e) => setTyped(e.target.value)}
           style={{ ...control, flex: "1 1 220px", maxWidth: 320 }}
@@ -361,6 +373,16 @@ export default function BrowsePage() {
             </select>
           </>
         )}
+        <select
+          aria-label="Tracked or not"
+          value={owner}
+          onChange={(e) => setOwner(e.target.value)}
+          style={control}
+        >
+          <option value="">Tracked or not</option>
+          <option value="tracked">Tracked by its app</option>
+          <option value="untracked">Untracked videos</option>
+        </select>
         <select
           aria-label="Sort by"
           value={sortKey}
