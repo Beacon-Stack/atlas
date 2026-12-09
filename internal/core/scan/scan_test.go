@@ -155,6 +155,55 @@ func TestScan_RecordsEveryFileAndLeavesOutWhatItShould(t *testing.T) {
 	}
 }
 
+// Whole-disc copies are left out. Rows recorded before that rule existed
+// are dropped at once, without tripping the mass-disappearance guard and
+// without hiding a real disappearance behind it.
+func TestScan_DiscCopiesAreLeftOutAndOldRowsDropped(t *testing.T) {
+	e := newEnv(t, 12)
+	disc := filepath.Join(e.lib, "Green.Book.2018.COMPLETE.UHD.BLURAY")
+	for i := range 20 {
+		testutil.WriteFile(t, filepath.Join(disc, "BDMV", "STREAM", fmt.Sprintf("%05d.m2ts", i)), "x")
+	}
+	testutil.WriteFile(t, filepath.Join(disc, "CERTIFICATE", "id.bdmv"), "x")
+	testutil.WriteFile(t, filepath.Join(e.lib, "LIVE_AID", "VIDEO_TS", "VTS_01_1.VOB"), "x")
+	testutil.WriteFile(t, filepath.Join(e.lib, "Old (1999)", "Old.iso"), "x")
+	testutil.WriteFile(t, filepath.Join(disc, "readme.txt"), "x")
+
+	e.scan()
+	rows := e.rows()
+	if len(rows) != 13 {
+		t.Fatalf("recorded %d files; want the 12 movies and readme.txt", len(rows))
+	}
+	if _, ok := rows["Green.Book.2018.COMPLETE.UHD.BLURAY/readme.txt"]; !ok {
+		t.Error("a loose file beside the disc folders must still be recorded")
+	}
+
+	// Rows from before the rule: more than a fifth of the library.
+	const now = "2026-01-01T00:00:00Z"
+	for i := range 20 {
+		rel := fmt.Sprintf("Green.Book.2018.COMPLETE.UHD.BLURAY/BDMV/STREAM/%05d.m2ts", i)
+		if _, err := e.db.Exec(`INSERT INTO files (id, library_id, path, rel_path, dir, name, ext, class, size_bytes, mtime_ns, first_seen_at, last_seen_at)
+			VALUES (?, 'l1', ?, ?, ?, ?, '.m2ts', 'video', 1, 0, ?, ?)`, fmt.Sprintf("old%d", i), filepath.Join(e.lib, rel), rel, filepath.Dir(filepath.Join(e.lib, rel)), filepath.Base(rel), now, now); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// One real file goes at the same time.
+	if err := os.Remove(filepath.Join(e.lib, "Movie 00 (2020)", "Movie 00.mkv")); err != nil {
+		t.Fatal(err)
+	}
+	e.scan()
+	rows = e.rows()
+	if len(rows) != 13 {
+		t.Fatalf("after the scan: %d rows; want 13 (old disc rows dropped, the vanished movie kept and marked)", len(rows))
+	}
+	if rows["Movie 00 (2020)/Movie 00.mkv"].MissingSince == nil {
+		t.Error("the movie that really disappeared must be marked missing")
+	}
+	if l := e.library(); l.LastScanError != "" {
+		t.Errorf("scan error = %q; dropping disc rows must not look like a mass disappearance", l.LastScanError)
+	}
+}
+
 func TestScan_FolderInsideTheExcludeListIsNeverRead(t *testing.T) {
 	root := testutil.MediaRoot(t)
 	// A library that contains the download folder.

@@ -111,6 +111,11 @@ like a library whose files were all deleted. In `internal/core/scan`:
   only when the next scan does not find it either.
 - Symlinks are not followed or recorded, and nothing under
   `media.exclude` is read.
+- Whole-disc copies are left out: `BDMV`, `CERTIFICATE`, `VIDEO_TS` and
+  `AUDIO_TS` folders, and `.iso`/`.img` files (`classify.SkipDir`,
+  `SkipFile`). When the leave-out rules grow, rows they now cover are
+  dropped at once and do not count as a disappearance
+  (`TestScan_DiscCopiesAreLeftOutAndOldRowsDropped`).
 
 **Run `make test` before touching `internal/core/scan/`**:
 `TestScan_MissingIsTwoSteps`, `TestScan_MassDisappearanceMarksNothing`,

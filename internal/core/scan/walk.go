@@ -28,8 +28,9 @@ var errStalled = errors.New("the folder stopped answering; its share may be offl
 
 // walk lists every regular file under root. Symlinks are not followed
 // and not recorded: a link is another name, not another file, and one
-// that points at its own parent would never end. Folders in exclude and
-// system folders are left out.
+// that points at its own parent would never end. Folders in exclude,
+// system folders and disc copies (classify.SkipDir, SkipFile) are left
+// out.
 //
 // progress is called with the running count. If no entry arrives for
 // stall, walk gives up with errStalled and leaves its goroutine behind:
@@ -69,7 +70,7 @@ func walk(ctx context.Context, root string, exclude []string, stall time.Duratio
 				}
 				return nil
 			}
-			if !d.Type().IsRegular() {
+			if !d.Type().IsRegular() || classify.SkipFile(d.Name()) {
 				return nil
 			}
 			// A file that vanished between the listing and the stat, or
