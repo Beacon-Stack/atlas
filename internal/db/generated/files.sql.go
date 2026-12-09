@@ -9,6 +9,105 @@ import (
 	"context"
 )
 
+const countVideosByCodec = `-- name: CountVideosByCodec :many
+SELECT video_codec AS value, COUNT(*) AS files FROM files
+WHERE probe_state = 'ok' AND missing_since IS NULL AND video_codec <> '' GROUP BY video_codec
+`
+
+type CountVideosByCodecRow struct {
+	Value string `json:"value"`
+	Files int64  `json:"files"`
+}
+
+func (q *Queries) CountVideosByCodec(ctx context.Context) ([]CountVideosByCodecRow, error) {
+	rows, err := q.db.QueryContext(ctx, countVideosByCodec)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []CountVideosByCodecRow
+	for rows.Next() {
+		var i CountVideosByCodecRow
+		if err := rows.Scan(&i.Value, &i.Files); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const countVideosByHDR = `-- name: CountVideosByHDR :many
+SELECT hdr AS value, COUNT(*) AS files FROM files
+WHERE probe_state = 'ok' AND missing_since IS NULL AND hdr <> '' GROUP BY hdr
+`
+
+type CountVideosByHDRRow struct {
+	Value string `json:"value"`
+	Files int64  `json:"files"`
+}
+
+func (q *Queries) CountVideosByHDR(ctx context.Context) ([]CountVideosByHDRRow, error) {
+	rows, err := q.db.QueryContext(ctx, countVideosByHDR)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []CountVideosByHDRRow
+	for rows.Next() {
+		var i CountVideosByHDRRow
+		if err := rows.Scan(&i.Value, &i.Files); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const countVideosByResolution = `-- name: CountVideosByResolution :many
+SELECT resolution AS value, COUNT(*) AS files FROM files
+WHERE probe_state = 'ok' AND missing_since IS NULL AND resolution <> '' GROUP BY resolution
+`
+
+type CountVideosByResolutionRow struct {
+	Value string `json:"value"`
+	Files int64  `json:"files"`
+}
+
+func (q *Queries) CountVideosByResolution(ctx context.Context) ([]CountVideosByResolutionRow, error) {
+	rows, err := q.db.QueryContext(ctx, countVideosByResolution)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []CountVideosByResolutionRow
+	for rows.Next() {
+		var i CountVideosByResolutionRow
+		if err := rows.Scan(&i.Value, &i.Files); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const deleteFile = `-- name: DeleteFile :exec
 DELETE FROM files WHERE id = ?
 `
@@ -18,8 +117,26 @@ func (q *Queries) DeleteFile(ctx context.Context, id string) error {
 	return err
 }
 
+const deleteProbeRaw = `-- name: DeleteProbeRaw :exec
+DELETE FROM file_probe_raw WHERE file_id = ?
+`
+
+func (q *Queries) DeleteProbeRaw(ctx context.Context, fileID string) error {
+	_, err := q.db.ExecContext(ctx, deleteProbeRaw, fileID)
+	return err
+}
+
+const deleteStreamsByFile = `-- name: DeleteStreamsByFile :exec
+DELETE FROM streams WHERE file_id = ?
+`
+
+func (q *Queries) DeleteStreamsByFile(ctx context.Context, fileID string) error {
+	_, err := q.db.ExecContext(ctx, deleteStreamsByFile, fileID)
+	return err
+}
+
 const getFile = `-- name: GetFile :one
-SELECT id, library_id, path, rel_path, dir, name, ext, class, size_bytes, mtime_ns, dev, inode, nlink, first_seen_at, last_seen_at, missing_since FROM files WHERE id = ?
+SELECT id, library_id, path, rel_path, dir, name, ext, class, size_bytes, mtime_ns, dev, inode, nlink, first_seen_at, last_seen_at, missing_since, probe_state, probed_at, probe_error, container, duration_ms, bitrate, chapter_count, video_codec, width, height, resolution, hdr, bit_depth, fps, audio_codec, audio_profile, audio_channels, atmos, audio_langs, subtitle_langs, audio_count, subtitle_count FROM files WHERE id = ?
 `
 
 func (q *Queries) GetFile(ctx context.Context, id string) (File, error) {
@@ -42,8 +159,41 @@ func (q *Queries) GetFile(ctx context.Context, id string) (File, error) {
 		&i.FirstSeenAt,
 		&i.LastSeenAt,
 		&i.MissingSince,
+		&i.ProbeState,
+		&i.ProbedAt,
+		&i.ProbeError,
+		&i.Container,
+		&i.DurationMs,
+		&i.Bitrate,
+		&i.ChapterCount,
+		&i.VideoCodec,
+		&i.Width,
+		&i.Height,
+		&i.Resolution,
+		&i.Hdr,
+		&i.BitDepth,
+		&i.Fps,
+		&i.AudioCodec,
+		&i.AudioProfile,
+		&i.AudioChannels,
+		&i.Atmos,
+		&i.AudioLangs,
+		&i.SubtitleLangs,
+		&i.AudioCount,
+		&i.SubtitleCount,
 	)
 	return i, err
+}
+
+const getProbeRaw = `-- name: GetProbeRaw :one
+SELECT json FROM file_probe_raw WHERE file_id = ?
+`
+
+func (q *Queries) GetProbeRaw(ctx context.Context, fileID string) (string, error) {
+	row := q.db.QueryRowContext(ctx, getProbeRaw, fileID)
+	var json string
+	err := row.Scan(&json)
+	return json, err
 }
 
 const insertFile = `-- name: InsertFile :exec
@@ -86,6 +236,65 @@ func (q *Queries) InsertFile(ctx context.Context, arg InsertFileParams) error {
 		arg.Nlink,
 		arg.FirstSeenAt,
 		arg.LastSeenAt,
+	)
+	return err
+}
+
+const insertStream = `-- name: InsertStream :exec
+INSERT INTO streams (file_id, idx, kind, codec, profile, language, title, is_default, forced, hearing_impaired,
+    commentary, bitrate, width, height, fps, bit_depth, hdr, dv_profile, channels, channel_layout, atmos, text_based)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+`
+
+type InsertStreamParams struct {
+	FileID          string  `json:"fileId"`
+	Idx             int64   `json:"idx"`
+	Kind            string  `json:"kind"`
+	Codec           string  `json:"codec"`
+	Profile         string  `json:"profile"`
+	Language        string  `json:"language"`
+	Title           string  `json:"title"`
+	IsDefault       int64   `json:"isDefault"`
+	Forced          int64   `json:"forced"`
+	HearingImpaired int64   `json:"hearingImpaired"`
+	Commentary      int64   `json:"commentary"`
+	Bitrate         int64   `json:"bitrate"`
+	Width           int64   `json:"width"`
+	Height          int64   `json:"height"`
+	Fps             float64 `json:"fps"`
+	BitDepth        int64   `json:"bitDepth"`
+	Hdr             string  `json:"hdr"`
+	DvProfile       int64   `json:"dvProfile"`
+	Channels        int64   `json:"channels"`
+	ChannelLayout   string  `json:"channelLayout"`
+	Atmos           int64   `json:"atmos"`
+	TextBased       int64   `json:"textBased"`
+}
+
+func (q *Queries) InsertStream(ctx context.Context, arg InsertStreamParams) error {
+	_, err := q.db.ExecContext(ctx, insertStream,
+		arg.FileID,
+		arg.Idx,
+		arg.Kind,
+		arg.Codec,
+		arg.Profile,
+		arg.Language,
+		arg.Title,
+		arg.IsDefault,
+		arg.Forced,
+		arg.HearingImpaired,
+		arg.Commentary,
+		arg.Bitrate,
+		arg.Width,
+		arg.Height,
+		arg.Fps,
+		arg.BitDepth,
+		arg.Hdr,
+		arg.DvProfile,
+		arg.Channels,
+		arg.ChannelLayout,
+		arg.Atmos,
+		arg.TextBased,
 	)
 	return err
 }
@@ -135,6 +344,99 @@ func (q *Queries) ListFileStatsByLibrary(ctx context.Context, libraryID string) 
 	return items, nil
 }
 
+const listFilesToProbe = `-- name: ListFilesToProbe :many
+SELECT id, path FROM files
+WHERE library_id = ?1
+  AND class IN ('video', 'sample', 'extra')
+  AND missing_since IS NULL
+  AND (probe_state = '' OR (probe_state = 'failed' AND probed_at < ?2))
+ORDER BY path
+`
+
+type ListFilesToProbeParams struct {
+	LibraryID   string  `json:"libraryId"`
+	RetryBefore *string `json:"retryBefore"`
+}
+
+type ListFilesToProbeRow struct {
+	ID   string `json:"id"`
+	Path string `json:"path"`
+}
+
+// Videos not read yet, and ones that failed before sqlc.arg(retry_before).
+func (q *Queries) ListFilesToProbe(ctx context.Context, arg ListFilesToProbeParams) ([]ListFilesToProbeRow, error) {
+	rows, err := q.db.QueryContext(ctx, listFilesToProbe, arg.LibraryID, arg.RetryBefore)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListFilesToProbeRow
+	for rows.Next() {
+		var i ListFilesToProbeRow
+		if err := rows.Scan(&i.ID, &i.Path); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listStreamsByFile = `-- name: ListStreamsByFile :many
+SELECT file_id, idx, kind, codec, profile, language, title, is_default, forced, hearing_impaired, commentary, bitrate, width, height, fps, bit_depth, hdr, dv_profile, channels, channel_layout, atmos, text_based FROM streams WHERE file_id = ? ORDER BY idx
+`
+
+func (q *Queries) ListStreamsByFile(ctx context.Context, fileID string) ([]Stream, error) {
+	rows, err := q.db.QueryContext(ctx, listStreamsByFile, fileID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []Stream
+	for rows.Next() {
+		var i Stream
+		if err := rows.Scan(
+			&i.FileID,
+			&i.Idx,
+			&i.Kind,
+			&i.Codec,
+			&i.Profile,
+			&i.Language,
+			&i.Title,
+			&i.IsDefault,
+			&i.Forced,
+			&i.HearingImpaired,
+			&i.Commentary,
+			&i.Bitrate,
+			&i.Width,
+			&i.Height,
+			&i.Fps,
+			&i.BitDepth,
+			&i.Hdr,
+			&i.DvProfile,
+			&i.Channels,
+			&i.ChannelLayout,
+			&i.Atmos,
+			&i.TextBased,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const markFileMissing = `-- name: MarkFileMissing :exec
 UPDATE files SET missing_since = ? WHERE id = ? AND missing_since IS NULL
 `
@@ -146,6 +448,75 @@ type MarkFileMissingParams struct {
 
 func (q *Queries) MarkFileMissing(ctx context.Context, arg MarkFileMissingParams) error {
 	_, err := q.db.ExecContext(ctx, markFileMissing, arg.MissingSince, arg.ID)
+	return err
+}
+
+const setFileProbe = `-- name: SetFileProbe :exec
+UPDATE files SET
+    probe_state = ?1, probed_at = ?2, probe_error = ?3,
+    container = ?4, duration_ms = ?5, bitrate = ?6,
+    chapter_count = ?7,
+    video_codec = ?8, width = ?9, height = ?10,
+    resolution = ?11, hdr = ?12, bit_depth = ?13, fps = ?14,
+    audio_codec = ?15, audio_profile = ?16,
+    audio_channels = ?17, atmos = ?18,
+    audio_langs = ?19, subtitle_langs = ?20,
+    audio_count = ?21, subtitle_count = ?22
+WHERE id = ?23
+`
+
+type SetFileProbeParams struct {
+	State         string  `json:"state"`
+	ProbedAt      *string `json:"probedAt"`
+	Error         string  `json:"error"`
+	Container     string  `json:"container"`
+	DurationMs    int64   `json:"durationMs"`
+	Bitrate       int64   `json:"bitrate"`
+	ChapterCount  int64   `json:"chapterCount"`
+	VideoCodec    string  `json:"videoCodec"`
+	Width         int64   `json:"width"`
+	Height        int64   `json:"height"`
+	Resolution    string  `json:"resolution"`
+	Hdr           string  `json:"hdr"`
+	BitDepth      int64   `json:"bitDepth"`
+	Fps           float64 `json:"fps"`
+	AudioCodec    string  `json:"audioCodec"`
+	AudioProfile  string  `json:"audioProfile"`
+	AudioChannels int64   `json:"audioChannels"`
+	Atmos         int64   `json:"atmos"`
+	AudioLangs    string  `json:"audioLangs"`
+	SubtitleLangs string  `json:"subtitleLangs"`
+	AudioCount    int64   `json:"audioCount"`
+	SubtitleCount int64   `json:"subtitleCount"`
+	ID            string  `json:"id"`
+}
+
+func (q *Queries) SetFileProbe(ctx context.Context, arg SetFileProbeParams) error {
+	_, err := q.db.ExecContext(ctx, setFileProbe,
+		arg.State,
+		arg.ProbedAt,
+		arg.Error,
+		arg.Container,
+		arg.DurationMs,
+		arg.Bitrate,
+		arg.ChapterCount,
+		arg.VideoCodec,
+		arg.Width,
+		arg.Height,
+		arg.Resolution,
+		arg.Hdr,
+		arg.BitDepth,
+		arg.Fps,
+		arg.AudioCodec,
+		arg.AudioProfile,
+		arg.AudioChannels,
+		arg.Atmos,
+		arg.AudioLangs,
+		arg.SubtitleLangs,
+		arg.AudioCount,
+		arg.SubtitleCount,
+		arg.ID,
+	)
 	return err
 }
 
@@ -187,7 +558,9 @@ func (q *Queries) SetLibraryScanResult(ctx context.Context, arg SetLibraryScanRe
 const updateFileSeen = `-- name: UpdateFileSeen :exec
 UPDATE files SET
     class = ?, size_bytes = ?, mtime_ns = ?, dev = ?, inode = ?, nlink = ?,
-    last_seen_at = ?, missing_since = NULL
+    last_seen_at = ?, missing_since = NULL,
+    -- The file changed or came back: what was read from it may be stale.
+    probe_state = ''
 WHERE id = ?
 `
 
@@ -213,5 +586,20 @@ func (q *Queries) UpdateFileSeen(ctx context.Context, arg UpdateFileSeenParams) 
 		arg.LastSeenAt,
 		arg.ID,
 	)
+	return err
+}
+
+const upsertProbeRaw = `-- name: UpsertProbeRaw :exec
+INSERT INTO file_probe_raw (file_id, json) VALUES (?, ?)
+ON CONFLICT (file_id) DO UPDATE SET json = excluded.json
+`
+
+type UpsertProbeRawParams struct {
+	FileID string `json:"fileId"`
+	Json   string `json:"json"`
+}
+
+func (q *Queries) UpsertProbeRaw(ctx context.Context, arg UpsertProbeRawParams) error {
+	_, err := q.db.ExecContext(ctx, upsertProbeRaw, arg.FileID, arg.Json)
 	return err
 }

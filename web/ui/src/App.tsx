@@ -8,6 +8,7 @@ import { ErrorBoundary } from "@/components/ErrorBoundary";
 import Shell from "@/layouts/Shell";
 import ComingSoonPage from "@/pages/ComingSoonPage";
 import BrowsePage from "@/pages/browse/BrowsePage";
+import FileDetailPage from "@/pages/browse/FileDetailPage";
 import LibrariesPage from "@/pages/libraries/LibrariesPage";
 import LoginPage from "@/pages/login/LoginPage";
 import SecurityPage from "@/pages/settings/security/SecurityPage";
@@ -29,6 +30,7 @@ export default function App() {
               <Route element={<Shell />}>
                 <Route index element={<LibrariesPage />} />
                 <Route path="browse" element={<BrowsePage />} />
+                <Route path="browse/:id" element={<FileDetailPage />} />
                 <Route
                   path="duplicates"
                   element={

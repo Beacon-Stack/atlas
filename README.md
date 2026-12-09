@@ -9,10 +9,10 @@ audio and subtitle tracks, size, and whether another app tracks it. From
 that it will find duplicates, files that need attention, and where the disk
 space goes.
 
-**Status: early.** Atlas lists your libraries, scans every file in them
-and lets you browse the result by name, kind and size. It does not yet
-read the tracks inside each file, match files to Pilot and Prism, or find
-duplicates.
+**Status: early.** Atlas lists your libraries, scans every file in them,
+reads each video's tracks (resolution, codec, HDR, every audio and
+subtitle track) and lets you browse and filter the result. It does not yet
+match files to Pilot and Prism or find duplicates.
 
 Atlas does not change files. The library is mounted read-only.
 
@@ -40,6 +40,7 @@ environment variable.
 | `ATLAS_MEDIA_EXCLUDE` | none | Folders inside the roots to leave alone, such as the download folder |
 | `ATLAS_SCAN_INTERVAL` | `24h` | How often every library is scanned |
 | `ATLAS_SCAN_STALL_TIMEOUT` | `2m` | Give up on a folder that stays silent this long |
+| `ATLAS_SCAN_PROBE_WORKERS` | `2` | Files read with ffprobe at the same time |
 | `ATLAS_MEDIA_FFPROBE_PATH` | found on `$PATH` | ffprobe binary |
 | `ATLAS_PULSE_URL` | none (`http://pulse:9696` in the image) | Pulse address |
 | `ATLAS_PULSE_API_KEY` | none | Pulse's API key |

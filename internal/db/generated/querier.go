@@ -9,24 +9,36 @@ import (
 )
 
 type Querier interface {
+	CountVideosByCodec(ctx context.Context) ([]CountVideosByCodecRow, error)
+	CountVideosByHDR(ctx context.Context) ([]CountVideosByHDRRow, error)
+	CountVideosByResolution(ctx context.Context) ([]CountVideosByResolutionRow, error)
 	DeleteFile(ctx context.Context, id string) error
 	DeleteLibrary(ctx context.Context, id string) error
+	DeleteProbeRaw(ctx context.Context, fileID string) error
 	DeleteSource(ctx context.Context, id string) error
+	DeleteStreamsByFile(ctx context.Context, fileID string) error
 	GetFile(ctx context.Context, id string) (File, error)
 	GetLibrary(ctx context.Context, id string) (Library, error)
+	GetProbeRaw(ctx context.Context, fileID string) (string, error)
 	InsertFile(ctx context.Context, arg InsertFileParams) error
+	InsertStream(ctx context.Context, arg InsertStreamParams) error
 	ListFileStatsByLibrary(ctx context.Context, libraryID string) ([]ListFileStatsByLibraryRow, error)
+	// Videos not read yet, and ones that failed before sqlc.arg(retry_before).
+	ListFilesToProbe(ctx context.Context, arg ListFilesToProbeParams) ([]ListFilesToProbeRow, error)
 	ListLibraries(ctx context.Context) ([]Library, error)
 	ListLibrariesBySource(ctx context.Context, sourceID string) ([]Library, error)
 	ListSources(ctx context.Context) ([]Source, error)
+	ListStreamsByFile(ctx context.Context, fileID string) ([]Stream, error)
 	MarkFileMissing(ctx context.Context, arg MarkFileMissingParams) error
 	MarkLibraryOwnerMissing(ctx context.Context, arg MarkLibraryOwnerMissingParams) error
+	SetFileProbe(ctx context.Context, arg SetFileProbeParams) error
 	SetLibraryKeepWithoutOwner(ctx context.Context, arg SetLibraryKeepWithoutOwnerParams) error
 	SetLibraryScanError(ctx context.Context, arg SetLibraryScanErrorParams) error
 	SetLibraryScanResult(ctx context.Context, arg SetLibraryScanResultParams) error
 	SetSourceStatus(ctx context.Context, arg SetSourceStatusParams) error
 	UpdateFileSeen(ctx context.Context, arg UpdateFileSeenParams) error
 	UpsertLibrary(ctx context.Context, arg UpsertLibraryParams) (Library, error)
+	UpsertProbeRaw(ctx context.Context, arg UpsertProbeRawParams) error
 	UpsertSource(ctx context.Context, arg UpsertSourceParams) (Source, error)
 }
 

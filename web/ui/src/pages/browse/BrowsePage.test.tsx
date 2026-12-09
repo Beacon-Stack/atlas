@@ -2,7 +2,8 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import BrowsePage, { summary } from "./BrowsePage";
+import { MemoryRouter } from "react-router-dom";
+import BrowsePage, { audioLine, summary, videoLine } from "./BrowsePage";
 import { filesPath, type FilesPage, type MediaFile } from "@/api/files";
 import type { Library } from "@/api/libraries";
 
@@ -22,6 +23,8 @@ const library: Library = {
   last_scan_at: "2026-01-01T00:00:00Z",
   scanning: false,
   scan_found: 0,
+  probe_done: 0,
+  probe_total: 0,
 };
 
 const file: MediaFile = {
@@ -38,6 +41,27 @@ const file: MediaFile = {
   link_count: 1,
   first_seen_at: "2026-01-01T00:00:00Z",
   last_seen_at: "2026-01-01T00:00:00Z",
+  probe_state: "ok",
+  duration_ms: 170 * 60_000,
+  video_codec: "hevc",
+  resolution: "2160p",
+  hdr: "dv",
+  audio_codec: "truehd",
+  audio_channels: 8,
+  atmos: true,
+  audio_languages: ["eng", "fre", "ger"],
+  subtitle_languages: ["eng"],
+  audio_count: 3,
+  subtitle_count: 12,
+};
+
+const facets = {
+  resolutions: [
+    { value: "1080p", files: 40 },
+    { value: "2160p", files: 7 },
+  ],
+  video_codecs: [{ value: "hevc", files: 30 }],
+  hdr: [{ value: "dv", files: 3 }],
 };
 
 function renderWith(
@@ -46,7 +70,11 @@ function renderWith(
 ) {
   const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
     const url = String(input);
-    const body = url.includes("/files") ? pages(url) : { libraries };
+    const body = url.includes("/files/facets")
+      ? facets
+      : url.includes("/files")
+        ? pages(url)
+        : { libraries };
     return new Response(JSON.stringify(body), { status: 200 });
   });
   vi.stubGlobal("fetch", fetchMock);
@@ -55,7 +83,9 @@ function renderWith(
   });
   render(
     <QueryClientProvider client={client}>
-      <BrowsePage />
+      <MemoryRouter>
+        <BrowsePage />
+      </MemoryRouter>
     </QueryClientProvider>,
   );
   return fetchMock;
@@ -64,7 +94,7 @@ function renderWith(
 function fileRequests(fetchMock: ReturnType<typeof renderWith>): string[] {
   return fetchMock.mock.calls
     .map(([input]) => String(input))
-    .filter((u) => u.includes("/files"));
+    .filter((u) => u.includes("/files") && !u.includes("/facets"));
 }
 
 afterEach(() => vi.unstubAllGlobals());
@@ -83,6 +113,9 @@ describe("filesPath", () => {
       libraryId: "",
       fileClass: "",
       query: "  ",
+      resolution: "",
+      videoCodec: "",
+      hdr: "",
       sort: "path",
       order: "asc",
     } as const;
@@ -95,11 +128,41 @@ describe("filesPath", () => {
     ).toBe(
       "/files?library_id=l1&class=video&q=heat&sort=path&order=asc&limit=100&cursor=abc",
     );
+    expect(
+      filesPath({
+        ...base,
+        resolution: "2160p",
+        videoCodec: "hevc",
+        hdr: "any",
+      }),
+    ).toBe(
+      "/files?resolution=2160p&video_codec=hevc&hdr=any&sort=path&order=asc&limit=100",
+    );
+  });
+});
+
+describe("videoLine and audioLine", () => {
+  it("say what a video holds in a few words", () => {
+    expect(videoLine(file)).toBe("2160p · HEVC · Dolby Vision");
+    expect(audioLine(file)).toBe(
+      "TrueHD 7.1 · Atmos · English, French +1 · 12 subtitles",
+    );
+    const plain: MediaFile = {
+      ...file,
+      hdr: "",
+      atmos: false,
+      audio_codec: "aac",
+      audio_channels: 2,
+      audio_languages: [],
+      subtitle_count: 1,
+    };
+    expect(videoLine(plain)).toBe("2160p · HEVC");
+    expect(audioLine(plain)).toBe("AAC Stereo · 1 subtitle");
   });
 });
 
 describe("BrowsePage", () => {
-  it("lists files with folder, size and library, and marks linked and missing ones", async () => {
+  it("lists files with details, length, size and library, and marks linked and missing ones", async () => {
     renderWith(() => ({
       files: [
         file,
@@ -115,13 +178,58 @@ describe("BrowsePage", () => {
       total: 2,
       total_bytes: 10 * 1024 ** 3,
     }));
-    expect(await screen.findByText("Heat.mkv")).toBeInTheDocument();
+    expect(
+      await screen.findByRole("link", { name: "Heat.mkv" }),
+    ).toHaveAttribute("href", "/browse/f1");
     expect(screen.getByText("Heat (1995)")).toBeInTheDocument();
     expect(screen.getAllByText("5 GB")).toHaveLength(2);
+    expect(screen.getAllByText("2160p · HEVC · Dolby Vision")).toHaveLength(2);
+    expect(screen.getAllByText("2h 50m")).toHaveLength(2);
     expect(screen.getByText("2 files, 10 GB")).toBeInTheDocument();
     expect(screen.getAllByText("Movies").length).toBeGreaterThan(1);
     expect(screen.getByText("Linked copy")).toBeInTheDocument();
     expect(screen.getByText("Not found in the last scan")).toBeInTheDocument();
+  });
+
+  it("shows a video that could not be read, and one not read yet, without inventing details", async () => {
+    renderWith(() => ({
+      files: [
+        {
+          ...file,
+          id: "f3",
+          name: "Broken.mkv",
+          probe_state: "failed",
+          probe_error: "Invalid data",
+        },
+        { ...file, id: "f4", name: "New.mkv", probe_state: "" },
+      ],
+      total: 2,
+      total_bytes: 10,
+    }));
+    expect(await screen.findByText("Could not be read")).toBeInTheDocument();
+    expect(screen.getByTitle("Invalid data")).toBeInTheDocument();
+    expect(screen.queryByText(/2160p ·/)).not.toBeInTheDocument();
+  });
+
+  it("offers the resolutions, codecs and HDR kinds that exist, and filters by them", async () => {
+    const fetchMock = renderWith(() => ({
+      files: [file],
+      total: 1,
+      total_bytes: 10,
+    }));
+    const res = await screen.findByLabelText("Resolution");
+    expect(
+      [...res.querySelectorAll("option")].map((o) => o.textContent),
+    ).toEqual(["Any resolution", "2160p (7)", "1080p (40)"]);
+    await userEvent.selectOptions(res, "2160p");
+    await userEvent.selectOptions(screen.getByLabelText("HDR"), "any");
+    await waitFor(() =>
+      expect(
+        fileRequests(fetchMock).some(
+          (u) => u.includes("resolution=2160p") && u.includes("hdr=any"),
+        ),
+      ).toBe(true),
+    );
   });
 
   it("asks the server again when a filter changes, and fetches the next page with its cursor", async () => {

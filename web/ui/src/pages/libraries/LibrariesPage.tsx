@@ -73,6 +73,9 @@ export function emptyReason(a: SourcesAnswer): string | null {
 
 /** What a library holds, from its last scan, in one line. */
 export function contentsText(lib: Library): string {
+  if (lib.scanning && lib.scan_stage === "details") {
+    return `Reading track details… ${lib.probe_done.toLocaleString("en-US")} of ${lib.probe_total.toLocaleString("en-US")} videos`;
+  }
   if (lib.scanning) {
     return lib.scan_found > 0
       ? `Scanning… ${lib.scan_found.toLocaleString("en-US")} files so far`

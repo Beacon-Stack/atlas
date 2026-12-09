@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"strings"
 	"testing"
 
 	"github.com/beacon-stack/atlas/internal/testutil"
@@ -124,5 +125,97 @@ func TestList_RejectsBadInput(t *testing.T) {
 	// A limit out of range falls back to the default instead of failing.
 	if p, err := List(ctx, db, Filter{Limit: MaxLimit + 1}); err != nil || len(p.Files) != 5 {
 		t.Errorf("oversized limit: %d files, %v", len(p.Files), err)
+	}
+}
+
+func TestList_FiltersAndSortsByWhatTheProbeFound(t *testing.T) {
+	const probeA, probeB, probeC = "Alpha.mkv", "beta.mkv", "Epsilon.mkv"
+	db := seed(t)
+	set := func(name, cols string) {
+		t.Helper()
+		res, err := db.Exec("UPDATE files SET probe_state = 'ok', "+cols+" WHERE name = ?", name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if n, _ := res.RowsAffected(); n != 1 {
+			t.Fatalf("no file named %q in the seed", name)
+		}
+	}
+	set(probeA, "resolution = '2160p', video_codec = 'hevc', hdr = 'dv', duration_ms = 9000, bitrate = 50, audio_langs = 'eng,fre', atmos = 1")
+	set(probeB, "resolution = '1080p', video_codec = 'h264', duration_ms = 5000, bitrate = 80")
+	if _, err := db.Exec("UPDATE files SET probe_state = 'failed', probe_error = 'bad' WHERE name = ?", probeC); err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	names := func(f Filter) []string {
+		t.Helper()
+		p, err := List(ctx, db, f)
+		if err != nil {
+			t.Fatal(err)
+		}
+		out := []string{}
+		for _, x := range p.Files {
+			out = append(out, x.Name)
+		}
+		return out
+	}
+	eq := func(what string, got []string, want ...string) {
+		t.Helper()
+		if strings.Join(got, "|") != strings.Join(want, "|") {
+			t.Errorf("%s = %v; want %v", what, got, want)
+		}
+	}
+	eq("2160p", names(Filter{Resolution: "2160p"}), probeA)
+	eq("h264", names(Filter{VideoCodec: "h264"}), probeB)
+	eq("any HDR", names(Filter{HDR: "any"}), probeA)
+	eq("dv", names(Filter{HDR: "dv"}), probeA)
+	eq("hdr10", names(Filter{HDR: "hdr10"}))
+	// "none" means read and found to be SDR, not "unknown".
+	eq("no HDR", names(Filter{HDR: "none"}), probeB)
+	eq("unreadable", names(Filter{Probe: "failed"}), probeC)
+	if got := names(Filter{Sort: "duration", Desc: true}); got[0] != probeA || got[1] != probeB {
+		t.Errorf("longest first = %v", got)
+	}
+	if got := names(Filter{Sort: "bitrate", Desc: true}); got[0] != probeB {
+		t.Errorf("highest bitrate first = %v", got)
+	}
+
+	// Paging on a numeric detail column, where most rows tie at 0.
+	var all []string
+	cur := ""
+	for {
+		p, err := List(ctx, db, Filter{Sort: "duration", Limit: 2, Cursor: cur})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, x := range p.Files {
+			all = append(all, x.ID)
+		}
+		if cur = p.Next; cur == "" {
+			break
+		}
+	}
+	total, err := List(ctx, db, Filter{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	seen := map[string]bool{}
+	for _, id := range all {
+		seen[id] = true
+	}
+	if int64(len(all)) != total.Total || int64(len(seen)) != total.Total {
+		t.Errorf("paged through %d rows (%d distinct); want %d", len(all), len(seen), total.Total)
+	}
+
+	got, err := Get(ctx, db, all[0])
+	if err != nil || got.ID != all[0] {
+		t.Errorf("Get = %+v, %v", got, err)
+	}
+	a, err := List(ctx, db, Filter{Resolution: "2160p"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if f := a.Files[0]; !f.Atmos || strings.Join(f.AudioLangs, ",") != "eng,fre" || len(f.SubtitleLangs) != 0 || f.SubtitleLangs == nil {
+		t.Errorf("details = %+v", f)
 	}
 }

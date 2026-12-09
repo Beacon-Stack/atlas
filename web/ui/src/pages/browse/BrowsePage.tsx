@@ -1,18 +1,28 @@
 import { useEffect, useState, type CSSProperties } from "react";
+import { Link } from "react-router-dom";
 import PageHeader from "@beacon-shared/PageHeader";
 import TableScroll from "@beacon-shared/TableScroll";
 import { card } from "@/lib/styles";
-import { formatBytes, formatDate } from "@/lib/utils";
+import { formatBytes } from "@/lib/utils";
+import {
+  audioLabel,
+  durationLabel,
+  hdrLabel,
+  languageList,
+  videoCodecLabel,
+} from "@/lib/media";
 import StatusPill from "@/components/StatusPill";
 import { useLibraries } from "@/api/libraries";
 import {
+  useFacets,
   useFiles,
+  type Facet,
   type FileClass,
   type FileFilters,
   type MediaFile,
 } from "@/api/files";
 
-const classLabel: Record<FileClass, string> = {
+export const classLabel: Record<FileClass, string> = {
   video: "Video",
   sample: "Sample",
   extra: "Extra",
@@ -51,11 +61,72 @@ const td: CSSProperties = {
   verticalAlign: "top",
 };
 
+const muted: CSSProperties = {
+  marginTop: 2,
+  fontSize: 12,
+  color: "var(--color-text-muted)",
+};
+
+const resolutionOrder = ["2160p", "1080p", "720p", "576p", "480p", "SD"];
+
 /** "1,234 files, 1.6 TB", or the plain count when nothing matches. */
 export function summary(total: number, bytes: number): string {
   if (total === 0) return "No files";
   const n = total.toLocaleString("en-US");
   return `${n} ${total === 1 ? "file" : "files"}, ${formatBytes(bytes)}`;
+}
+
+/** The picture in a few words: "2160p · HEVC · Dolby Vision". */
+export function videoLine(f: MediaFile): string {
+  return [
+    f.resolution,
+    f.video_codec && videoCodecLabel(f.video_codec),
+    f.hdr && hdrLabel(f.hdr),
+  ]
+    .filter(Boolean)
+    .join(" · ");
+}
+
+/** The sound and subtitles: "TrueHD Atmos 7.1 · English, French · 12 subtitles". */
+export function audioLine(f: MediaFile): string {
+  const parts: string[] = [];
+  if (f.audio_codec)
+    parts.push(
+      audioLabel(f.audio_codec, f.audio_profile, f.audio_channels ?? 0, false),
+    );
+  // Atmos may sit on a track other than the default one.
+  if (f.atmos) parts.push("Atmos");
+  if (f.audio_languages.length > 0) parts.push(languageList(f.audio_languages));
+  if (f.subtitle_count > 0)
+    parts.push(
+      `${f.subtitle_count} ${f.subtitle_count === 1 ? "subtitle" : "subtitles"}`,
+    );
+  return parts.join(" · ");
+}
+
+function Details({ file }: { file: MediaFile }) {
+  if (file.probe_state === "ok") {
+    return (
+      <>
+        <div style={{ color: "var(--color-text-primary)" }}>
+          {videoLine(file) || classLabel[file.class]}
+        </div>
+        <div style={muted}>{audioLine(file)}</div>
+      </>
+    );
+  }
+  return (
+    <>
+      <div style={{ color: "var(--color-text-secondary)" }}>
+        {classLabel[file.class]}
+      </div>
+      {file.probe_state === "failed" && (
+        <div style={{ marginTop: 4 }} title={file.probe_error}>
+          <StatusPill tone="bad">Could not be read</StatusPill>
+        </div>
+      )}
+    </>
+  );
 }
 
 function FileRow({
@@ -71,25 +142,18 @@ function FileRow({
   return (
     <tr style={file.missing_since ? { opacity: 0.6 } : undefined}>
       <td style={{ ...td, minWidth: 280 }}>
-        <div
+        <Link
+          to={`/browse/${file.id}`}
           style={{
             color: "var(--color-text-primary)",
+            textDecoration: "none",
             overflowWrap: "anywhere",
           }}
         >
           {file.name}
-        </div>
+        </Link>
         {folder && (
-          <div
-            style={{
-              marginTop: 2,
-              fontSize: 12,
-              color: "var(--color-text-muted)",
-              overflowWrap: "anywhere",
-            }}
-          >
-            {folder}
-          </div>
+          <div style={{ ...muted, overflowWrap: "anywhere" }}>{folder}</div>
         )}
         {(file.missing_since || file.link_count > 1) && (
           <div
@@ -106,6 +170,9 @@ function FileRow({
           </div>
         )}
       </td>
+      <td style={{ ...td, minWidth: 240 }}>
+        <Details file={file} />
+      </td>
       <td
         style={{
           ...td,
@@ -113,7 +180,7 @@ function FileRow({
           color: "var(--color-text-secondary)",
         }}
       >
-        {classLabel[file.class]}
+        {durationLabel(file.duration_ms ?? 0)}
       </td>
       <td
         style={{
@@ -132,25 +199,24 @@ function FileRow({
           color: "var(--color-text-secondary)",
         }}
       >
-        {formatDate(file.modified_at, true)}
-      </td>
-      <td
-        style={{
-          ...td,
-          whiteSpace: "nowrap",
-          color: "var(--color-text-secondary)",
-        }}
-      >
         {libraryName}
       </td>
     </tr>
   );
 }
 
+function withCount(label: string, f: Facet): string {
+  return `${label} (${f.files.toLocaleString("en-US")})`;
+}
+
 export default function BrowsePage() {
   const libraries = useLibraries();
+  const facets = useFacets();
   const [libraryId, setLibraryId] = useState("");
   const [fileClass, setFileClass] = useState<FileClass | "">("");
+  const [resolution, setResolution] = useState("");
+  const [videoCodec, setVideoCodec] = useState("");
+  const [hdr, setHdr] = useState("");
   const [sortKey, setSortKey] = useState("path:asc");
   const [typed, setTyped] = useState("");
   const [query, setQuery] = useState("");
@@ -165,15 +231,43 @@ export default function BrowsePage() {
     FileFilters["sort"],
     FileFilters["order"],
   ];
-  const files = useFiles({ libraryId, fileClass, query, sort, order });
+  const files = useFiles({
+    libraryId,
+    fileClass,
+    query,
+    resolution,
+    videoCodec,
+    hdr,
+    sort,
+    order,
+  });
 
   const libs = libraries.data?.libraries ?? [];
   const nameOf = (id: string) => libs.find((l) => l.id === id)?.name ?? "";
   const rows = files.data?.pages.flatMap((p) => p.files) ?? [];
   const first = files.data?.pages[0];
-  const filtered = libraryId !== "" || fileClass !== "" || query.trim() !== "";
+  const filtered =
+    libraryId !== "" ||
+    fileClass !== "" ||
+    query.trim() !== "" ||
+    resolution !== "" ||
+    videoCodec !== "" ||
+    hdr !== "";
   const neverScanned = libs.length > 0 && libs.every((l) => !l.last_scan_at);
   const scanning = libs.some((l) => l.scanning);
+
+  const resolutions = [...(facets.data?.resolutions ?? [])].sort(
+    (a, b) =>
+      resolutionOrder.indexOf(a.value) - resolutionOrder.indexOf(b.value),
+  );
+  const codecs = [...(facets.data?.video_codecs ?? [])].sort(
+    (a, b) => b.files - a.files,
+  );
+  const hdrKinds = [...(facets.data?.hdr ?? [])].sort(
+    (a, b) => b.files - a.files,
+  );
+  // Track details exist once at least one video has been read.
+  const haveDetails = resolutions.length > 0;
 
   return (
     <div style={{ padding: 24 }}>
@@ -194,7 +288,7 @@ export default function BrowsePage() {
           placeholder="Search file names"
           value={typed}
           onChange={(e) => setTyped(e.target.value)}
-          style={{ ...control, flex: "1 1 220px", maxWidth: 360 }}
+          style={{ ...control, flex: "1 1 220px", maxWidth: 320 }}
         />
         <select
           aria-label="Library"
@@ -222,6 +316,51 @@ export default function BrowsePage() {
             </option>
           ))}
         </select>
+        {haveDetails && (
+          <>
+            <select
+              aria-label="Resolution"
+              value={resolution}
+              onChange={(e) => setResolution(e.target.value)}
+              style={control}
+            >
+              <option value="">Any resolution</option>
+              {resolutions.map((f) => (
+                <option key={f.value} value={f.value}>
+                  {withCount(f.value, f)}
+                </option>
+              ))}
+            </select>
+            <select
+              aria-label="Video codec"
+              value={videoCodec}
+              onChange={(e) => setVideoCodec(e.target.value)}
+              style={control}
+            >
+              <option value="">Any codec</option>
+              {codecs.map((f) => (
+                <option key={f.value} value={f.value}>
+                  {withCount(videoCodecLabel(f.value), f)}
+                </option>
+              ))}
+            </select>
+            <select
+              aria-label="HDR"
+              value={hdr}
+              onChange={(e) => setHdr(e.target.value)}
+              style={control}
+            >
+              <option value="">HDR or not</option>
+              <option value="any">Any HDR</option>
+              <option value="none">No HDR</option>
+              {hdrKinds.map((f) => (
+                <option key={f.value} value={f.value}>
+                  {withCount(hdrLabel(f.value), f)}
+                </option>
+              ))}
+            </select>
+          </>
+        )}
         <select
           aria-label="Sort by"
           value={sortKey}
@@ -232,6 +371,10 @@ export default function BrowsePage() {
           <option value="name:asc">Name, A to Z</option>
           <option value="size:desc">Largest first</option>
           <option value="size:asc">Smallest first</option>
+          {haveDetails && <option value="duration:desc">Longest first</option>}
+          {haveDetails && (
+            <option value="bitrate:desc">Highest bitrate first</option>
+          )}
         </select>
         {first && (
           <span
@@ -304,14 +447,14 @@ export default function BrowsePage() {
 
       {rows.length > 0 && (
         <div style={{ ...card, padding: 0 }}>
-          <TableScroll minWidth={760}>
+          <TableScroll minWidth={900}>
             <table style={{ width: "100%", borderCollapse: "collapse" }}>
               <thead>
                 <tr>
                   <th style={th}>File</th>
-                  <th style={th}>Kind</th>
+                  <th style={th}>Details</th>
+                  <th style={th}>Length</th>
                   <th style={{ ...th, textAlign: "right" }}>Size</th>
-                  <th style={th}>Modified</th>
                   <th style={th}>Library</th>
                 </tr>
               </thead>

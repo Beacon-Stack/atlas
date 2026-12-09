@@ -60,6 +60,7 @@ func Load(cfgFile string) (*Config, error) {
 	v.SetDefault("media.ffprobe_path", "")
 	v.SetDefault("scan.interval", 24*time.Hour)
 	v.SetDefault("scan.stall_timeout", 2*time.Minute)
+	v.SetDefault("scan.probe_workers", 2)
 	v.SetDefault("pulse.url", "")
 
 	if cfgFile != "" {
