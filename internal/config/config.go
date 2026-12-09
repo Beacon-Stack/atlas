@@ -2,6 +2,8 @@
 // ATLAS_* environment variables.
 package config
 
+import "time"
+
 // Config holds all application configuration.
 // Values are loaded from config.yaml and can be overridden by
 // ATLAS_* environment variables (e.g. ATLAS_SERVER_PORT=8888).
@@ -11,6 +13,7 @@ type Config struct {
 	Log      LogConfig      `mapstructure:"log"`
 	Auth     AuthConfig     `mapstructure:"auth"`
 	Media    MediaConfig    `mapstructure:"media"`
+	Scan     ScanConfig     `mapstructure:"scan"`
 	Pulse    PulseConfig    `mapstructure:"pulse"`
 
 	// ConfigFile is the path of the config file that was loaded, if any.
@@ -76,6 +79,15 @@ type MediaConfig struct {
 	// streams. Empty searches $PATH; when ffprobe is not found, files
 	// are listed without stream data.
 	FFprobePath string `mapstructure:"ffprobe_path"`
+}
+
+// ScanConfig controls how Atlas reads the library folders.
+type ScanConfig struct {
+	// Interval is how often every library is scanned. Default: 24h.
+	Interval time.Duration `mapstructure:"interval"`
+	// StallTimeout is how long a folder may stay silent before a scan of
+	// it is abandoned (a network share that went offline). Default: 2m.
+	StallTimeout time.Duration `mapstructure:"stall_timeout"`
 }
 
 // PulseConfig holds optional Beacon Pulse integration settings.

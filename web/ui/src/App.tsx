@@ -7,6 +7,7 @@ import { ConfirmProvider } from "@beacon-shared/ConfirmDialog";
 import { ErrorBoundary } from "@/components/ErrorBoundary";
 import Shell from "@/layouts/Shell";
 import ComingSoonPage from "@/pages/ComingSoonPage";
+import BrowsePage from "@/pages/browse/BrowsePage";
 import LibrariesPage from "@/pages/libraries/LibrariesPage";
 import LoginPage from "@/pages/login/LoginPage";
 import SecurityPage from "@/pages/settings/security/SecurityPage";
@@ -27,16 +28,7 @@ export default function App() {
               <Route path="login" element={<LoginPage />} />
               <Route element={<Shell />}>
                 <Route index element={<LibrariesPage />} />
-                <Route
-                  path="browse"
-                  element={
-                    <ComingSoonPage
-                      title="Browse"
-                      description="Every file in your libraries."
-                      detail="This page will list every file with its video, audio and subtitle details, with filters and saved views."
-                    />
-                  }
-                />
+                <Route path="browse" element={<BrowsePage />} />
                 <Route
                   path="duplicates"
                   element={

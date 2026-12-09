@@ -1,0 +1,128 @@
+package browse
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"testing"
+
+	"github.com/beacon-stack/atlas/internal/testutil"
+)
+
+func seed(t *testing.T) *sql.DB {
+	t.Helper()
+	db := testutil.DB(t)
+	const now = "2026-01-01T00:00:00Z"
+	exec := func(q string, args ...any) {
+		t.Helper()
+		if _, err := db.Exec(q, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	exec(`INSERT INTO sources (id, pulse_service_id, name, kind, api_url, created_at, updated_at) VALUES ('s', 'p', 'prism', 'movies', 'u', ?, ?)`, now, now)
+	for _, l := range []string{"l1", "l2"} {
+		exec(`INSERT INTO libraries (id, source_id, owner_library_id, name, root_path, created_at, updated_at) VALUES (?, 's', ?, ?, ?, ?, ?)`, l, l, l, "/"+l, now, now)
+	}
+	add := func(id, lib, name, class string, size int64, missing any) {
+		exec(`INSERT INTO files (id, library_id, path, rel_path, dir, name, ext, class, size_bytes, mtime_ns, first_seen_at, last_seen_at, missing_since)
+		      VALUES (?, ?, ?, ?, ?, ?, '.mkv', ?, ?, 0, ?, ?, ?)`, id, lib, "/"+lib+"/"+name, name, "/"+lib, name, class, size, now, now, missing)
+	}
+	// Two files share a size, so the size order needs its tie-break.
+	add("a", "l1", "Alpha.mkv", "video", 300, nil)
+	add("b", "l1", "beta.mkv", "video", 100, nil)
+	add("c", "l1", "Gamma 100%.srt", "subtitle", 100, nil)
+	add("d", "l1", "delta_x.mkv", "video", 500, now)
+	add("e", "l2", "Epsilon.mkv", "video", 200, nil)
+	return db
+}
+
+func ids(p Page) string {
+	s := ""
+	for _, f := range p.Files {
+		s += f.ID
+	}
+	return s
+}
+
+func TestList_FiltersAndTotals(t *testing.T) {
+	db := seed(t)
+	ctx := context.Background()
+	cases := []struct {
+		name  string
+		f     Filter
+		want  string
+		total int64
+		bytes int64
+	}{
+		{"everything, by path", Filter{}, "abdce", 5, 1200},
+		{"one library", Filter{LibraryID: "l2"}, "e", 1, 200},
+		{"one class", Filter{Class: "subtitle"}, "c", 1, 100},
+		{"name search ignores case", Filter{Query: "ALPHA"}, "a", 1, 300},
+		// % and _ in a search are literal characters, not wildcards.
+		{"percent is literal", Filter{Query: "100%"}, "c", 1, 100},
+		{"underscore is literal", Filter{Query: "a_x"}, "d", 1, 500},
+		{"only missing", Filter{Missing: "only"}, "d", 1, 500},
+		{"hide missing", Filter{Missing: "hide"}, "abce", 4, 700},
+		{"largest first", Filter{Sort: "size", Desc: true}, "daecb", 5, 1200},
+	}
+	for _, tc := range cases {
+		p, err := List(ctx, db, tc.f)
+		if err != nil {
+			t.Fatalf("%s: %v", tc.name, err)
+		}
+		if ids(p) != tc.want || p.Total != tc.total || p.TotalBytes != tc.bytes {
+			t.Errorf("%s: got %s, total %d, %d bytes; want %s, %d, %d", tc.name, ids(p), p.Total, p.TotalBytes, tc.want, tc.total, tc.bytes)
+		}
+	}
+}
+
+// Paging must visit every row exactly once in every order, including
+// across rows that tie on the sort column.
+func TestList_PagingVisitsEveryRowOnce(t *testing.T) {
+	db := seed(t)
+	ctx := context.Background()
+	for _, sort := range []string{"path", "name", "size"} {
+		for _, desc := range []bool{false, true} {
+			whole, err := List(ctx, db, Filter{Sort: sort, Desc: desc})
+			if err != nil {
+				t.Fatal(err)
+			}
+			got, cur := "", ""
+			for range 10 {
+				p, err := List(ctx, db, Filter{Sort: sort, Desc: desc, Limit: 2, Cursor: cur})
+				if err != nil {
+					t.Fatalf("%s desc=%v: %v", sort, desc, err)
+				}
+				got += ids(p)
+				if p.Total != 5 {
+					t.Errorf("total on a later page = %d; want 5", p.Total)
+				}
+				if cur = p.Next; cur == "" {
+					break
+				}
+			}
+			if got != ids(whole) {
+				t.Errorf("%s desc=%v: pages gave %q; one query gave %q", sort, desc, got, ids(whole))
+			}
+		}
+	}
+}
+
+func TestList_RejectsBadInput(t *testing.T) {
+	db := seed(t)
+	ctx := context.Background()
+	if _, err := List(ctx, db, Filter{Sort: "path; DROP TABLE files"}); !errors.Is(err, ErrBadSort) {
+		t.Errorf("unknown sort = %v; want ErrBadSort", err)
+	}
+	if _, err := List(ctx, db, Filter{Cursor: "not-a-cursor"}); !errors.Is(err, ErrBadCursor) {
+		t.Errorf("garbage cursor = %v; want ErrBadCursor", err)
+	}
+	p, _ := List(ctx, db, Filter{Sort: "size", Limit: 2})
+	if _, err := List(ctx, db, Filter{Sort: "name", Limit: 2, Cursor: p.Next}); !errors.Is(err, ErrBadCursor) {
+		t.Errorf("cursor from another sort order = %v; want ErrBadCursor", err)
+	}
+	// A limit out of range falls back to the default instead of failing.
+	if p, err := List(ctx, db, Filter{Limit: MaxLimit + 1}); err != nil || len(p.Files) != 5 {
+		t.Errorf("oversized limit: %d files, %v", len(p.Files), err)
+	}
+}

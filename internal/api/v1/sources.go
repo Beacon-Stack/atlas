@@ -8,6 +8,7 @@ import (
 
 	"github.com/danielgtaylor/huma/v2"
 
+	"github.com/beacon-stack/atlas/internal/core/scan"
 	"github.com/beacon-stack/atlas/internal/core/sources"
 )
 
@@ -35,6 +36,14 @@ type libraryBody struct {
 	OwnerMissingSince string `json:"owner_missing_since,omitempty" doc:"When Atlas first found it without an owner, RFC3339 UTC"`
 	Kept              bool   `json:"kept" doc:"A person chose to keep it in Atlas without an owner"`
 	NeedsAttention    bool   `json:"needs_attention" doc:"It has no owner and nobody has chosen yet whether to keep it"`
+	// What the last scan found. Files a scan did not find are not counted.
+	FileCount     int64  `json:"file_count"`
+	VideoCount    int64  `json:"video_count" doc:"Video files, not counting samples and extras"`
+	TotalBytes    int64  `json:"total_bytes"`
+	LastScanAt    string `json:"last_scan_at,omitempty" doc:"When the last scan that recorded anything finished, RFC3339 UTC"`
+	LastScanError string `json:"last_scan_error,omitempty" doc:"Why the last scan recorded nothing, or held something back"`
+	Scanning      bool   `json:"scanning" doc:"A scan of this library is running"`
+	ScanFound     int    `json:"scan_found" doc:"Files the running scan has seen so far"`
 }
 
 type libraryIDInput struct {
@@ -61,6 +70,8 @@ type SourcesDeps struct {
 	Sources *sources.Service
 	// PulseEnabled reports whether a Pulse address is configured.
 	PulseEnabled func() bool
+	// Scanner reports running scans. Nil leaves scan state out.
+	Scanner *scan.Scanner
 }
 
 // RegisterSourcesRoutes registers the source and library endpoints.
@@ -130,12 +141,22 @@ func RegisterSourcesRoutes(api huma.API, deps SourcesDeps) {
 		if err != nil {
 			return nil, huma.Error500InternalServerError("could not read the libraries")
 		}
+		var scanning map[string]scan.Status
+		if deps.Scanner != nil {
+			scanning = deps.Scanner.Statuses()
+		}
 		out := &librariesOutput{}
 		out.Body.Libraries = make([]libraryBody, 0, len(rows))
 		for _, r := range rows {
 			b := libraryBody{
 				ID: r.ID, SourceID: r.SourceID, SourceName: byID[r.SourceID].Name, Kind: byID[r.SourceID].Kind,
 				Name: r.Name, RootPath: r.RootPath, State: r.State, StateDetail: r.StateDetail,
+				FileCount: r.FileCount, VideoCount: r.VideoCount, TotalBytes: r.TotalBytes,
+				LastScanError: r.LastScanError,
+				Scanning:      scanning[r.ID].Running, ScanFound: scanning[r.ID].Found,
+			}
+			if r.LastScanAt != nil {
+				b.LastScanAt = *r.LastScanAt
 			}
 			if r.OwnerMissingSince != nil {
 				b.OwnerMissingSince = *r.OwnerMissingSince

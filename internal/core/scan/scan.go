@@ -1,0 +1,304 @@
+// Package scan keeps Atlas's inventory of the files in each library in
+// step with the disk.
+//
+// The rule every change here must keep: a scan that could not see the
+// disk properly records nothing as gone. A share that is not mounted, or
+// stops answering half-way, looks exactly like a library whose files
+// were all deleted.
+package scan
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"fmt"
+	"log/slog"
+	"path/filepath"
+	"sync"
+	"time"
+
+	"github.com/google/uuid"
+
+	"github.com/beacon-stack/atlas/internal/core/classify"
+	"github.com/beacon-stack/atlas/internal/core/sources"
+	dbgen "github.com/beacon-stack/atlas/internal/db/generated"
+)
+
+// batchSize is how many rows one transaction writes. The database has a
+// single connection, so short transactions let the API answer in between.
+const batchSize = 200
+
+// Mass disappearance: when at least massMin known files and more than
+// massShare of them are not found, the scan records nothing as missing.
+const (
+	massMin   = 10
+	massShare = 0.2
+)
+
+// Status is the state of one library's scan, for the API.
+type Status struct {
+	LibraryID string
+	Running   bool
+	// Found is how many files the running scan has seen so far.
+	Found int
+}
+
+// Outcome is what one scan of one library did.
+type Outcome struct {
+	Found, Added, Changed, Missing, Removed int
+}
+
+// Scanner walks libraries and stores what it finds.
+type Scanner struct {
+	db      *sql.DB
+	q       *dbgen.Queries
+	checker sources.Checker
+	exclude []string
+	stall   time.Duration
+	logger  *slog.Logger
+	now     func() time.Time
+
+	// runMu lets one pass run at a time.
+	runMu sync.Mutex
+
+	mu     sync.Mutex
+	status map[string]Status
+
+	wake chan struct{}
+}
+
+// New builds a scanner. stall is how long the disk may stay silent
+// before a walk is abandoned.
+func New(db *sql.DB, checker sources.Checker, stall time.Duration, logger *slog.Logger) *Scanner {
+	if stall <= 0 {
+		stall = time.Minute
+	}
+	return &Scanner{
+		db: db, q: dbgen.New(db), checker: checker, exclude: checker.Exclude, stall: stall,
+		logger: logger, now: time.Now, status: map[string]Status{}, wake: make(chan struct{}, 1),
+	}
+}
+
+// Wake asks the background loop to scan every library now.
+func (s *Scanner) Wake() {
+	select {
+	case s.wake <- struct{}{}:
+	default:
+	}
+}
+
+// Statuses returns the scan state per library id.
+func (s *Scanner) Statuses() map[string]Status {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	out := make(map[string]Status, len(s.status))
+	for k, v := range s.status {
+		out[k] = v
+	}
+	return out
+}
+
+func (s *Scanner) setStatus(st Status) {
+	s.mu.Lock()
+	s.status[st.LibraryID] = st
+	s.mu.Unlock()
+}
+
+// Run scans every library once ready is closed (the libraries are
+// known), then every interval and whenever Wake is called.
+func (s *Scanner) Run(ctx context.Context, ready <-chan struct{}, interval time.Duration) {
+	select {
+	case <-ready:
+	case <-ctx.Done():
+		return
+	}
+	t := time.NewTicker(interval)
+	defer t.Stop()
+	for {
+		s.ScanAll(ctx)
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+		case <-s.wake:
+		}
+	}
+}
+
+// ScanAll scans each library in turn. A failure in one is recorded on
+// that library and does not stop the others.
+func (s *Scanner) ScanAll(ctx context.Context) {
+	s.runMu.Lock()
+	defer s.runMu.Unlock()
+	libs, err := s.q.ListLibraries(ctx)
+	if err != nil {
+		s.logger.Warn("scan: could not list the libraries", "error", err)
+		return
+	}
+	for _, lib := range libs {
+		if ctx.Err() != nil {
+			return
+		}
+		out, err := s.scanLibrary(ctx, lib)
+		switch {
+		case errors.Is(err, context.Canceled):
+			return
+		case err != nil:
+			s.logger.Warn("scan failed", "library", lib.Name, "error", err)
+			_ = s.q.SetLibraryScanError(ctx, dbgen.SetLibraryScanErrorParams{LastScanError: err.Error(), ID: lib.ID})
+		default:
+			s.logger.Info("scan finished", "library", lib.Name, "found", out.Found, "added", out.Added,
+				"changed", out.Changed, "missing", out.Missing, "removed", out.Removed)
+		}
+	}
+}
+
+func (s *Scanner) scanLibrary(ctx context.Context, lib dbgen.Library) (Outcome, error) {
+	// Look again right now: the state in the database may be minutes old.
+	if reach := s.checker.Check(lib.RootPath); reach.State != sources.StateOK {
+		return Outcome{}, fmt.Errorf("not scanned: %s", reach.Detail)
+	}
+	root, err := filepath.EvalSymlinks(lib.RootPath)
+	if err != nil {
+		return Outcome{}, fmt.Errorf("not scanned: %w", err)
+	}
+
+	s.setStatus(Status{LibraryID: lib.ID, Running: true})
+	defer s.setStatus(Status{LibraryID: lib.ID})
+
+	files, err := walk(ctx, root, s.exclude, s.stall, func(n int) {
+		s.setStatus(Status{LibraryID: lib.ID, Running: true, Found: n})
+	})
+	if err != nil {
+		return Outcome{}, err
+	}
+	// The folder was not empty a moment ago. Finding nothing in it now
+	// means it went away during the walk.
+	if len(files) == 0 {
+		return Outcome{}, errors.New("not recorded: the folder had no files in it; its share may have gone offline")
+	}
+	return s.store(ctx, lib, files)
+}
+
+type change struct {
+	kind  int // 0 insert, 1 update, 2 mark missing, 3 delete
+	id    string
+	found found
+}
+
+func (s *Scanner) store(ctx context.Context, lib dbgen.Library, files []found) (Outcome, error) {
+	known, err := s.q.ListFileStatsByLibrary(ctx, lib.ID)
+	if err != nil {
+		return Outcome{}, err
+	}
+	byPath := make(map[string]dbgen.ListFileStatsByLibraryRow, len(known))
+	present := 0
+	for _, k := range known {
+		byPath[k.Path] = k
+		if k.MissingSince == nil {
+			present++
+		}
+	}
+
+	var out Outcome
+	out.Found = len(files)
+	var changes []change
+	seen := make(map[string]bool, len(files))
+	for _, f := range files {
+		// Rows keep the path as the owning app writes it, under the
+		// library's own root, even when that root is a symlink.
+		f.path = filepath.Join(lib.RootPath, f.relPath)
+		seen[f.path] = true
+		k, ok := byPath[f.path]
+		switch {
+		case !ok:
+			changes = append(changes, change{kind: 0, found: f})
+			out.Added++
+		case k.MissingSince != nil || k.SizeBytes != f.size || k.MtimeNs != f.mtimeNs || k.Inode != f.inode || k.Nlink != f.nlink:
+			changes = append(changes, change{kind: 1, id: k.ID, found: f})
+			out.Changed++
+		}
+	}
+
+	var gone []dbgen.ListFileStatsByLibraryRow
+	newlyGone := 0
+	for _, k := range known {
+		if seen[k.Path] {
+			continue
+		}
+		gone = append(gone, k)
+		if k.MissingSince == nil {
+			newlyGone++
+		}
+	}
+	massGone := present >= massMin && float64(newlyGone) > massShare*float64(present)
+	if !massGone {
+		for _, k := range gone {
+			if k.MissingSince == nil {
+				changes = append(changes, change{kind: 2, id: k.ID})
+				out.Missing++
+			} else {
+				// Not found twice in a row: it is gone.
+				changes = append(changes, change{kind: 3, id: k.ID})
+				out.Removed++
+			}
+		}
+	}
+
+	now := s.now().UTC().Format(time.RFC3339)
+	for start := 0; start < len(changes); start += batchSize {
+		if err := ctx.Err(); err != nil {
+			return out, err
+		}
+		end := min(start+batchSize, len(changes))
+		if err := s.apply(ctx, lib.ID, changes[start:end], now); err != nil {
+			return out, err
+		}
+	}
+
+	scanErr := ""
+	if massGone {
+		scanErr = fmt.Sprintf("%d of %d files were not found. That is too many to be believed at once, so none was marked missing. If they really are gone, scan again after checking the folder.", newlyGone, present)
+	}
+	if err := s.q.SetLibraryScanResult(ctx, dbgen.SetLibraryScanResultParams{At: &now, Error: scanErr, ID: lib.ID}); err != nil {
+		return out, err
+	}
+	return out, nil
+}
+
+// apply writes one batch in a transaction. Only the transaction's
+// queries are used inside it: the database has one connection.
+func (s *Scanner) apply(ctx context.Context, libraryID string, batch []change, now string) error {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+	q := s.q.WithTx(tx)
+	for _, c := range batch {
+		f := c.found
+		switch c.kind {
+		case 0:
+			name := filepath.Base(f.path)
+			err = q.InsertFile(ctx, dbgen.InsertFileParams{
+				ID: uuid.NewString(), LibraryID: libraryID, Path: f.path, RelPath: f.relPath,
+				Dir: filepath.Dir(f.path), Name: name, Ext: classify.Ext(name), Class: classify.Class(f.relPath),
+				SizeBytes: f.size, MtimeNs: f.mtimeNs, Dev: f.dev, Inode: f.inode, Nlink: f.nlink,
+				FirstSeenAt: now, LastSeenAt: now,
+			})
+		case 1:
+			err = q.UpdateFileSeen(ctx, dbgen.UpdateFileSeenParams{
+				Class: classify.Class(f.relPath), SizeBytes: f.size, MtimeNs: f.mtimeNs,
+				Dev: f.dev, Inode: f.inode, Nlink: f.nlink, LastSeenAt: now, ID: c.id,
+			})
+		case 2:
+			err = q.MarkFileMissing(ctx, dbgen.MarkFileMissingParams{MissingSince: &now, ID: c.id})
+		case 3:
+			err = q.DeleteFile(ctx, c.id)
+		}
+		if err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
+}

@@ -4,6 +4,25 @@
 
 package db
 
+type File struct {
+	ID           string  `json:"id"`
+	LibraryID    string  `json:"libraryId"`
+	Path         string  `json:"path"`
+	RelPath      string  `json:"relPath"`
+	Dir          string  `json:"dir"`
+	Name         string  `json:"name"`
+	Ext          string  `json:"ext"`
+	Class        string  `json:"class"`
+	SizeBytes    int64   `json:"sizeBytes"`
+	MtimeNs      int64   `json:"mtimeNs"`
+	Dev          int64   `json:"dev"`
+	Inode        int64   `json:"inode"`
+	Nlink        int64   `json:"nlink"`
+	FirstSeenAt  string  `json:"firstSeenAt"`
+	LastSeenAt   string  `json:"lastSeenAt"`
+	MissingSince *string `json:"missingSince"`
+}
+
 type Library struct {
 	ID                string  `json:"id"`
 	SourceID          string  `json:"sourceId"`
@@ -18,6 +37,11 @@ type Library struct {
 	UpdatedAt         string  `json:"updatedAt"`
 	OwnerMissingSince *string `json:"ownerMissingSince"`
 	KeepWithoutOwner  int64   `json:"keepWithoutOwner"`
+	FileCount         int64   `json:"fileCount"`
+	VideoCount        int64   `json:"videoCount"`
+	TotalBytes        int64   `json:"totalBytes"`
+	LastScanAt        *string `json:"lastScanAt"`
+	LastScanError     string  `json:"lastScanError"`
 }
 
 type Source struct {

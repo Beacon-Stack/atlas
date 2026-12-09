@@ -68,7 +68,14 @@ type Service struct {
 	last Result
 
 	wake chan struct{}
+	// first is closed after the first sync attempt, whatever its outcome.
+	first     chan struct{}
+	firstOnce sync.Once
 }
+
+// FirstSync is closed once the first sync has been attempted, so the
+// scanner starts from the current list of libraries.
+func (s *Service) FirstSync() <-chan struct{} { return s.first }
 
 // New builds the service.
 func New(db *sql.DB, discover Discoverer, owners LibraryLister, checker Checker, logger *slog.Logger) *Service {
@@ -81,6 +88,7 @@ func New(db *sql.DB, discover Discoverer, owners LibraryLister, checker Checker,
 		logger:   logger,
 		now:      time.Now,
 		wake:     make(chan struct{}, 1),
+		first:    make(chan struct{}),
 	}
 }
 
@@ -123,6 +131,7 @@ func (s *Service) Run(ctx context.Context, ready <-chan struct{}, interval time.
 		if _, err := s.Sync(ctx); err != nil && !errors.Is(err, context.Canceled) {
 			s.logger.Warn("library sync failed", "error", err)
 		}
+		s.firstOnce.Do(func() { close(s.first) })
 		select {
 		case <-ctx.Done():
 			return

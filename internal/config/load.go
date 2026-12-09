@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"strings"
+	"time"
 
 	"github.com/go-viper/mapstructure/v2"
 	"github.com/spf13/viper"
@@ -57,6 +58,8 @@ func Load(cfgFile string) (*Config, error) {
 	v.SetDefault("media.roots", []string{DefaultMediaRoot})
 	v.SetDefault("media.exclude", []string{})
 	v.SetDefault("media.ffprobe_path", "")
+	v.SetDefault("scan.interval", 24*time.Hour)
+	v.SetDefault("scan.stall_timeout", 2*time.Minute)
 	v.SetDefault("pulse.url", "")
 
 	if cfgFile != "" {

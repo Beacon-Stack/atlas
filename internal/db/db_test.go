@@ -54,7 +54,7 @@ func TestMigrate_CreatesSchema(t *testing.T) {
 		t.Fatal(err)
 	}
 	sort.Strings(got)
-	want := []string{"libraries", "sources"}
+	want := []string{"files", "libraries", "sources"}
 	if len(got) != len(want) {
 		t.Fatalf("tables = %v; want %v", got, want)
 	}
