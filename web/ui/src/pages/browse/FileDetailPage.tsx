@@ -9,6 +9,7 @@ import {
   durationLabel,
   hdrLabel,
   languageLabel,
+  notInLabel,
   subtitleCodecLabel,
   trackedAs,
   videoCodecLabel,
@@ -283,6 +284,13 @@ export default function FileDetailPage() {
         {f.missing_since && (
           <StatusPill tone="warn">Not found in the last scan</StatusPill>
         )}
+        {f.owner_state === "untracked" && (
+          <span title="This file is in the library folder, but the app has no record of it.">
+            <StatusPill tone="idle">
+              {notInLabel(library?.source_name)}
+            </StatusPill>
+          </span>
+        )}
         {f.link_count > 1 && <StatusPill tone="idle">Linked copy</StatusPill>}
       </div>
 
@@ -294,12 +302,6 @@ export default function FileDetailPage() {
           {f.owner_state === "tracked" && (
             <Fact label={`Tracked by ${library?.source_name ?? "its app"} as`}>
               {trackedAs(f)}
-            </Fact>
-          )}
-          {f.owner_state === "untracked" && (
-            <Fact label="Tracked">
-              No. {library?.source_name ?? "The owning app"} has no record of
-              this file.
             </Fact>
           )}
           <Fact label="Size">{formatBytes(f.size_bytes)}</Fact>

@@ -103,7 +103,9 @@ function renderWith(detail: FileDetail | null) {
       const url = String(input);
       if (url.includes("/libraries")) {
         return new Response(
-          JSON.stringify({ libraries: [{ id: "l1", name: "Movies" }] }),
+          JSON.stringify({
+            libraries: [{ id: "l1", name: "Movies", source_name: "prism" }],
+          }),
           { status: 200 },
         );
       }
@@ -186,9 +188,7 @@ describe("FileDetailPage", () => {
 
   it("says when no app tracks the file", async () => {
     renderWith({ file: { ...file, owner_state: "untracked" }, streams });
-    expect(
-      await screen.findByText(/has no record of\s+this file/),
-    ).toBeInTheDocument();
+    expect(await screen.findByText("Not in Prism")).toBeInTheDocument();
   });
 
   it("says so when the file could not be read", async () => {

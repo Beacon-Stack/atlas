@@ -276,15 +276,15 @@ describe("BrowsePage", () => {
     );
   });
 
-  it("marks untracked videos and filters by it", async () => {
+  it("tags videos the app has no record of, and filters by it", async () => {
     const fetchMock = renderWith(() => ({
       files: [{ ...file, owner_state: "untracked" }],
       total: 1,
       total_bytes: 10,
     }));
-    expect(await screen.findByText("Untracked")).toBeInTheDocument();
+    expect(await screen.findByText("Not in Prism")).toBeInTheDocument();
     await userEvent.selectOptions(
-      screen.getByLabelText("Tracked or not"),
+      screen.getByLabelText("In an app or not"),
       "untracked",
     );
     await waitFor(() =>

@@ -89,18 +89,6 @@ export function contentsText(lib: Library): string {
   return `${videos} ${lib.video_count === 1 ? "video" : "videos"} · ${files} ${lib.file_count === 1 ? "file" : "files"} · ${formatBytes(lib.total_bytes)} · scanned ${timeAgo(lib.last_scan_at)}`;
 }
 
-/** How the videos compare with what the owning app tracks; "" before the first comparison. */
-export function ownershipText(lib: Library): string {
-  if (!lib.ownership_at) return "";
-  const n = (v: number) => v.toLocaleString("en-US");
-  if (lib.untracked_count === 0) {
-    return lib.tracked_count > 0
-      ? `${lib.source_name} tracks all ${n(lib.tracked_count)} videos.`
-      : "";
-  }
-  return `${lib.source_name} tracks ${n(lib.tracked_count)} ${lib.tracked_count === 1 ? "file" : "files"}; ${n(lib.untracked_count)} ${lib.untracked_count === 1 ? "video is" : "videos are"} untracked.`;
-}
-
 /** Why a library has no owner, in words; null while it has one. */
 export function ownerProblemText(lib: Library): string | null {
   switch (lib.owner_problem) {
@@ -209,12 +197,11 @@ function LibraryCard({ lib }: { lib: Library }) {
       >
         {contentsText(lib)}
       </p>
-      {ownershipText(lib) && <p style={hint}>{ownershipText(lib)}</p>}
       {lib.ownership_error && (
         <p role="alert" style={{ ...hint, color: "var(--color-warning)" }}>
           Could not compare with {lib.source_name}: {lib.ownership_error}
           {lib.ownership_at
-            ? " The numbers above are from the last time it worked."
+            ? " The tags in Browse are from the last time it worked."
             : ""}
         </p>
       )}
