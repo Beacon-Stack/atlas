@@ -3,7 +3,13 @@ import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { ConfirmProvider } from "@beacon-shared/ConfirmDialog";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import LibrariesPage, { emptyReason, libraryStateSummary, ownerProblemText, sourceSummary } from "./LibrariesPage";
+import LibrariesPage, {
+  contentsText,
+  emptyReason,
+  libraryStateSummary,
+  ownerProblemText,
+  sourceSummary,
+} from "./LibrariesPage";
 import type { Library, SourcesAnswer } from "@/api/libraries";
 
 const prism = { id: "s1", name: "prism", kind: "movies", api_url: "http://prism:8282", status: "online" } as const;
@@ -18,6 +24,11 @@ const movies: Library = {
   state: "ok",
   kept: false,
   needs_attention: false,
+  file_count: 0,
+  video_count: 0,
+  total_bytes: 0,
+  scanning: false,
+  scan_found: 0,
 };
 
 function renderWith(sources: SourcesAnswer, libraries: Library[]) {
@@ -141,5 +152,22 @@ describe("ownerProblemText", () => {
     expect(ownerProblemText(movies)).toBeNull();
     expect(ownerProblemText({ ...movies, owner_problem: "unlisted" })).toContain("no longer lists");
     expect(ownerProblemText({ ...movies, owner_problem: "source_gone" })).toContain("no longer registered with Pulse");
+  });
+});
+
+describe("contentsText", () => {
+  it("says what a library holds, or why it cannot yet", () => {
+    expect(contentsText(movies)).toBe("Not scanned yet");
+    expect(contentsText({ ...movies, state: "unreachable" })).toBe("Not scanned");
+    expect(contentsText({ ...movies, scanning: true })).toBe("Scanning…");
+    expect(contentsText({ ...movies, scanning: true, scan_found: 1200 })).toBe("Scanning… 1,200 files so far");
+    const scanned = contentsText({
+      ...movies,
+      file_count: 1353,
+      video_count: 257,
+      total_bytes: 2 * 1024 ** 4,
+      last_scan_at: new Date().toISOString(),
+    });
+    expect(scanned).toBe("257 videos · 1,353 files · 2 TB · scanned just now");
   });
 });

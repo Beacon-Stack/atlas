@@ -5,8 +5,10 @@ Pilot (TV) and Prism (movies) through Pulse, asks each for its libraries,
 and inventories every file in them.
 
 The design and build order are in the workspace plan `plans/atlas.md`
-(one folder up). Done so far: the skeleton, Pulse registration, and the
-list of libraries read from Pilot and Prism. Nothing scans files yet.
+(one folder up). Done so far: the skeleton, Pulse registration, the list
+of libraries read from Pilot and Prism, and the file scan with the Browse
+page. Files are not probed with ffprobe or matched to Pilot/Prism records
+yet.
 
 ## Layout
 
@@ -20,6 +22,9 @@ Standard Beacon Go app layout, copied from Morse:
 - `internal/events/`: in-process event bus
 - `internal/core/sources/`: finds Pilot and Prism through Pulse, reads their libraries, checks each folder
 - `internal/core/pathguard/`: is a path inside a set of folders
+- `internal/core/scan/`: walks each library and keeps the `files` table in step with the disk
+- `internal/core/classify/`: file class from its name (video, sample, subtitle, ...) and folders a scan skips
+- `internal/core/browse/`: the one hand-built SQL query, for the filtered and paged file list
 - `web/ui/`: React 19 + Vite + Tailwind v4 source; `web/static/` is the build output (not committed)
 
 The app name is the constant in `internal/version/version.go`. Port: 8888.
@@ -92,6 +97,29 @@ library can lose its owner for reasons unrelated to its files.
 **Run `make test` before touching `internal/core/sources/`**:
 `TestSync_SourceThatDoesNotAnswerKeepsItsLibraries`,
 `TestSync_LibraryWithoutAnOwnerIsMarkedNotRemoved`, `TestChecker`.
+
+## Regression guard: a scan that could not see the disk records nothing as gone
+
+A share that is not mounted, or stops answering half-way, looks exactly
+like a library whose files were all deleted. In `internal/core/scan`:
+
+- A library is walked only if its folder checks out as ok at that moment.
+- A walk that finds no files, or stalls, records nothing.
+- When more than a fifth of a library's known files (and at least 10) are
+  not found, none is marked missing and the library shows why.
+- A file not found is first marked `missing_since`; its row is removed
+  only when the next scan does not find it either.
+- Symlinks are not followed or recorded, and nothing under
+  `media.exclude` is read.
+
+**Run `make test` before touching `internal/core/scan/`**:
+`TestScan_MissingIsTwoSteps`, `TestScan_MassDisappearanceMarksNothing`,
+`TestScan_UnreachableOrEmptyLibraryMarksNothing`,
+`TestScan_FolderInsideTheExcludeListIsNeverRead`.
+
+`internal/core/browse` builds SQL by hand. Column names and sort
+directions come only from its fixed lists; values are always parameters
+(`TestList_RejectsBadInput`).
 
 ## Database access
 

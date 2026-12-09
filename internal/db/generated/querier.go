@@ -9,15 +9,23 @@ import (
 )
 
 type Querier interface {
+	DeleteFile(ctx context.Context, id string) error
 	DeleteLibrary(ctx context.Context, id string) error
 	DeleteSource(ctx context.Context, id string) error
+	GetFile(ctx context.Context, id string) (File, error)
 	GetLibrary(ctx context.Context, id string) (Library, error)
+	InsertFile(ctx context.Context, arg InsertFileParams) error
+	ListFileStatsByLibrary(ctx context.Context, libraryID string) ([]ListFileStatsByLibraryRow, error)
 	ListLibraries(ctx context.Context) ([]Library, error)
 	ListLibrariesBySource(ctx context.Context, sourceID string) ([]Library, error)
 	ListSources(ctx context.Context) ([]Source, error)
+	MarkFileMissing(ctx context.Context, arg MarkFileMissingParams) error
 	MarkLibraryOwnerMissing(ctx context.Context, arg MarkLibraryOwnerMissingParams) error
 	SetLibraryKeepWithoutOwner(ctx context.Context, arg SetLibraryKeepWithoutOwnerParams) error
+	SetLibraryScanError(ctx context.Context, arg SetLibraryScanErrorParams) error
+	SetLibraryScanResult(ctx context.Context, arg SetLibraryScanResultParams) error
 	SetSourceStatus(ctx context.Context, arg SetSourceStatusParams) error
+	UpdateFileSeen(ctx context.Context, arg UpdateFileSeenParams) error
 	UpsertLibrary(ctx context.Context, arg UpsertLibraryParams) (Library, error)
 	UpsertSource(ctx context.Context, arg UpsertSourceParams) (Source, error)
 }

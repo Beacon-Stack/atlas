@@ -19,7 +19,8 @@ export interface SourcesAnswer {
   pulse_enabled: boolean;
 }
 
-export type LibraryState = "unknown" | "ok" | "unreachable" | "empty" | "excluded";
+export type LibraryState =
+  "unknown" | "ok" | "unreachable" | "empty" | "excluded";
 
 /** Mirrors libraryBody in internal/api/v1/sources.go. */
 export interface Library {
@@ -38,6 +39,16 @@ export interface Library {
   kept: boolean;
   /** No owner, and nobody has chosen yet. */
   needs_attention: boolean;
+  /** What the last scan found; files it did not find are not counted. */
+  file_count: number;
+  video_count: number;
+  total_bytes: number;
+  last_scan_at?: string;
+  /** Why the last scan recorded nothing, or held something back. */
+  last_scan_error?: string;
+  scanning: boolean;
+  /** Files the running scan has seen so far. */
+  scan_found: number;
 }
 
 export function useSources() {
@@ -52,7 +63,24 @@ export function useLibraries() {
   return useQuery({
     queryKey: ["libraries"],
     queryFn: () => apiFetch<{ libraries: Library[] }>("/libraries"),
-    refetchInterval: 30_000,
+    // Follow a running scan closely; otherwise check now and then.
+    refetchInterval: (q) =>
+      q.state.data?.libraries.some((l) => l.scanning) ? 1_500 : 30_000,
+  });
+}
+
+/** Starts a scan of every library. It runs in the background. */
+export function useStartScan() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: () => apiFetch<void>("/scans", { method: "POST" }),
+    onSuccess: () => {
+      // The scan starts a moment after the request returns.
+      setTimeout(
+        () => void qc.invalidateQueries({ queryKey: ["libraries"] }),
+        500,
+      );
+    },
   });
 }
 
@@ -60,7 +88,8 @@ export function useLibraries() {
 export function useSyncSources() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: () => apiFetch<SourcesAnswer>("/sources/sync", { method: "POST" }),
+    mutationFn: () =>
+      apiFetch<SourcesAnswer>("/sources/sync", { method: "POST" }),
     onSuccess: (data) => {
       qc.setQueryData(["sources"], data);
       void qc.invalidateQueries({ queryKey: ["libraries"] });
@@ -72,7 +101,10 @@ export function useSyncSources() {
 export function useKeepLibrary() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: (id: string) => apiFetch<void>(`/libraries/${encodeURIComponent(id)}/keep`, { method: "POST" }),
+    mutationFn: (id: string) =>
+      apiFetch<void>(`/libraries/${encodeURIComponent(id)}/keep`, {
+        method: "POST",
+      }),
     onSettled: () => void qc.invalidateQueries({ queryKey: ["libraries"] }),
   });
 }
@@ -81,7 +113,10 @@ export function useKeepLibrary() {
 export function useRemoveLibrary() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: (id: string) => apiFetch<void>(`/libraries/${encodeURIComponent(id)}`, { method: "DELETE" }),
+    mutationFn: (id: string) =>
+      apiFetch<void>(`/libraries/${encodeURIComponent(id)}`, {
+        method: "DELETE",
+      }),
     onSettled: () => void qc.invalidateQueries({ queryKey: ["libraries"] }),
   });
 }

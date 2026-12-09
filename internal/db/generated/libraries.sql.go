@@ -19,7 +19,7 @@ func (q *Queries) DeleteLibrary(ctx context.Context, id string) error {
 }
 
 const getLibrary = `-- name: GetLibrary :one
-SELECT id, source_id, owner_library_id, name, root_path, naming_format, folder_format, state, state_detail, created_at, updated_at, owner_missing_since, keep_without_owner FROM libraries WHERE id = ?
+SELECT id, source_id, owner_library_id, name, root_path, naming_format, folder_format, state, state_detail, created_at, updated_at, owner_missing_since, keep_without_owner, file_count, video_count, total_bytes, last_scan_at, last_scan_error FROM libraries WHERE id = ?
 `
 
 func (q *Queries) GetLibrary(ctx context.Context, id string) (Library, error) {
@@ -39,12 +39,17 @@ func (q *Queries) GetLibrary(ctx context.Context, id string) (Library, error) {
 		&i.UpdatedAt,
 		&i.OwnerMissingSince,
 		&i.KeepWithoutOwner,
+		&i.FileCount,
+		&i.VideoCount,
+		&i.TotalBytes,
+		&i.LastScanAt,
+		&i.LastScanError,
 	)
 	return i, err
 }
 
 const listLibraries = `-- name: ListLibraries :many
-SELECT id, source_id, owner_library_id, name, root_path, naming_format, folder_format, state, state_detail, created_at, updated_at, owner_missing_since, keep_without_owner FROM libraries ORDER BY name
+SELECT id, source_id, owner_library_id, name, root_path, naming_format, folder_format, state, state_detail, created_at, updated_at, owner_missing_since, keep_without_owner, file_count, video_count, total_bytes, last_scan_at, last_scan_error FROM libraries ORDER BY name
 `
 
 func (q *Queries) ListLibraries(ctx context.Context) ([]Library, error) {
@@ -70,6 +75,11 @@ func (q *Queries) ListLibraries(ctx context.Context) ([]Library, error) {
 			&i.UpdatedAt,
 			&i.OwnerMissingSince,
 			&i.KeepWithoutOwner,
+			&i.FileCount,
+			&i.VideoCount,
+			&i.TotalBytes,
+			&i.LastScanAt,
+			&i.LastScanError,
 		); err != nil {
 			return nil, err
 		}
@@ -85,7 +95,7 @@ func (q *Queries) ListLibraries(ctx context.Context) ([]Library, error) {
 }
 
 const listLibrariesBySource = `-- name: ListLibrariesBySource :many
-SELECT id, source_id, owner_library_id, name, root_path, naming_format, folder_format, state, state_detail, created_at, updated_at, owner_missing_since, keep_without_owner FROM libraries WHERE source_id = ? ORDER BY name
+SELECT id, source_id, owner_library_id, name, root_path, naming_format, folder_format, state, state_detail, created_at, updated_at, owner_missing_since, keep_without_owner, file_count, video_count, total_bytes, last_scan_at, last_scan_error FROM libraries WHERE source_id = ? ORDER BY name
 `
 
 func (q *Queries) ListLibrariesBySource(ctx context.Context, sourceID string) ([]Library, error) {
@@ -111,6 +121,11 @@ func (q *Queries) ListLibrariesBySource(ctx context.Context, sourceID string) ([
 			&i.UpdatedAt,
 			&i.OwnerMissingSince,
 			&i.KeepWithoutOwner,
+			&i.FileCount,
+			&i.VideoCount,
+			&i.TotalBytes,
+			&i.LastScanAt,
+			&i.LastScanError,
 		); err != nil {
 			return nil, err
 		}
@@ -179,7 +194,7 @@ ON CONFLICT (source_id, owner_library_id) DO UPDATE SET
     owner_missing_since = NULL,
     keep_without_owner  = 0,
     updated_at    = excluded.updated_at
-RETURNING id, source_id, owner_library_id, name, root_path, naming_format, folder_format, state, state_detail, created_at, updated_at, owner_missing_since, keep_without_owner
+RETURNING id, source_id, owner_library_id, name, root_path, naming_format, folder_format, state, state_detail, created_at, updated_at, owner_missing_since, keep_without_owner, file_count, video_count, total_bytes, last_scan_at, last_scan_error
 `
 
 type UpsertLibraryParams struct {
@@ -225,6 +240,11 @@ func (q *Queries) UpsertLibrary(ctx context.Context, arg UpsertLibraryParams) (L
 		&i.UpdatedAt,
 		&i.OwnerMissingSince,
 		&i.KeepWithoutOwner,
+		&i.FileCount,
+		&i.VideoCount,
+		&i.TotalBytes,
+		&i.LastScanAt,
+		&i.LastScanError,
 	)
 	return i, err
 }

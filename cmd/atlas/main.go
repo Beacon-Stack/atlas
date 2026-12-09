@@ -26,6 +26,7 @@ import (
 	v1 "github.com/beacon-stack/atlas/internal/api/v1"
 	"github.com/beacon-stack/atlas/internal/api/ws"
 	"github.com/beacon-stack/atlas/internal/config"
+	"github.com/beacon-stack/atlas/internal/core/scan"
 	"github.com/beacon-stack/atlas/internal/core/sources"
 	"github.com/beacon-stack/atlas/internal/db"
 	"github.com/beacon-stack/atlas/internal/events"
@@ -168,8 +169,8 @@ func run() error {
 	// ── Libraries ─────────────────────────────────────────────────────────
 	// Finds Pilot and Prism through Pulse and reads their libraries, once
 	// registration has finished and then every 15 minutes.
-	sourceSvc := sources.New(database.SQL, pulseMgr, sources.NewOwnerClient(nil),
-		sources.Checker{Roots: cfg.Media.Roots, Exclude: cfg.Media.Exclude, Timeout: 30 * time.Second}, logger)
+	checker := sources.Checker{Roots: cfg.Media.Roots, Exclude: cfg.Media.Exclude, Timeout: 30 * time.Second}
+	sourceSvc := sources.New(database.SQL, pulseMgr, sources.NewOwnerClient(nil), checker, logger)
 	syncCtx, stopSync := context.WithCancel(context.Background())
 	syncDone := make(chan struct{})
 	go func() {
@@ -180,6 +181,21 @@ func run() error {
 	defer func() {
 		stopSync()
 		<-syncDone
+	}()
+
+	// ── File scan ─────────────────────────────────────────────────────────
+	// Reads every library folder once the libraries are known, then on a
+	// schedule. It only reads the disk.
+	scanner := scan.New(database.SQL, checker, cfg.Scan.StallTimeout, logger)
+	scanCtx, stopScan := context.WithCancel(context.Background())
+	scanDone := make(chan struct{})
+	go func() {
+		defer close(scanDone)
+		scanner.Run(scanCtx, sourceSvc.FirstSync(), cfg.Scan.Interval)
+	}()
+	defer func() {
+		stopScan()
+		<-scanDone
 	}()
 
 	// ── HTTP server ───────────────────────────────────────────────────────
@@ -199,7 +215,8 @@ func run() error {
 		FFprobePath: ffprobePath,
 		WSHub:       wsHub,
 		PulseStatus: pulseMgr.Status,
-		Sources:     &v1.SourcesDeps{Sources: sourceSvc, PulseEnabled: func() bool { return cfg.Pulse.URL != "" }},
+		Sources:     &v1.SourcesDeps{Sources: sourceSvc, PulseEnabled: func() bool { return cfg.Pulse.URL != "" }, Scanner: scanner},
+		Files:       &v1.FilesDeps{DB: database.SQL, Scanner: scanner},
 		LogSystem:   logSystem,
 		DockerLogs:  beaconlog.NewDockerLogsReader(),
 		Static:      web.ServeStatic(),

@@ -43,6 +43,9 @@ type RouterConfig struct {
 	// Sources holds the source and library services. Nil registers none
 	// of those endpoints (some tests).
 	Sources *v1.SourcesDeps
+	// Files holds the file inventory and the scanner. Nil registers none
+	// of those endpoints (some tests).
+	Files *v1.FilesDeps
 	// Static serves the embedded web UI for every path no API route
 	// matches. Nil serves no UI (tests).
 	Static http.Handler
@@ -128,6 +131,10 @@ func NewRouter(cfg RouterConfig) http.Handler {
 
 	if cfg.Sources != nil {
 		v1.RegisterSourcesRoutes(humaAPI, *cfg.Sources)
+	}
+
+	if cfg.Files != nil {
+		v1.RegisterFilesRoutes(humaAPI, *cfg.Files)
 	}
 
 	if cfg.LogSystem != nil {

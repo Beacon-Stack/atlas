@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"testing"
+	"time"
 )
 
 const testFixture = `
@@ -61,6 +62,8 @@ func TestLoadFromEnv_Critical(t *testing.T) {
 	t.Setenv("ATLAS_MEDIA_ROOTS", "/data, /mnt/nas/media")
 	t.Setenv("ATLAS_MEDIA_EXCLUDE", "/data/torrents")
 	t.Setenv("ATLAS_MEDIA_FFPROBE_PATH", "/opt/ffprobe")
+	t.Setenv("ATLAS_SCAN_INTERVAL", "6h")
+	t.Setenv("ATLAS_SCAN_STALL_TIMEOUT", "45s")
 	t.Setenv("ATLAS_PULSE_URL", "http://pulse:9696")
 	t.Setenv("ATLAS_PULSE_API_KEY", "pulse-key")
 
@@ -85,6 +88,8 @@ func TestLoadFromEnv_Critical(t *testing.T) {
 		{"ATLAS_MEDIA_ROOTS", cfg.Media.Roots, []string{"/data", "/mnt/nas/media"}},
 		{"ATLAS_MEDIA_EXCLUDE", cfg.Media.Exclude, []string{"/data/torrents"}},
 		{"ATLAS_MEDIA_FFPROBE_PATH", cfg.Media.FFprobePath, "/opt/ffprobe"},
+		{"ATLAS_SCAN_INTERVAL", cfg.Scan.Interval, 6 * time.Hour},
+		{"ATLAS_SCAN_STALL_TIMEOUT", cfg.Scan.StallTimeout, 45 * time.Second},
 		{"ATLAS_PULSE_URL", cfg.Pulse.URL, "http://pulse:9696"},
 		{"ATLAS_PULSE_API_KEY", cfg.Pulse.APIKey.Value(), "pulse-key"},
 	}

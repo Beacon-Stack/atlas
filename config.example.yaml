@@ -32,6 +32,10 @@ media:
   # exclude: ["/data/torrents"]
   # ffprobe_path: ""  # empty searches $PATH; ffprobe reads each file's streams
 
+# scan:
+#   interval: 24h        # how often every library is scanned
+#   stall_timeout: 2m    # give up on a folder that stays silent this long
+
 # pulse:
 #   url: "http://localhost:9696"
 #   api_key: "pulse-api-key"

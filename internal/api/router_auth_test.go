@@ -29,6 +29,7 @@ import (
 	v1 "github.com/beacon-stack/atlas/internal/api/v1"
 	"github.com/beacon-stack/atlas/internal/api/ws"
 	"github.com/beacon-stack/atlas/internal/config"
+	"github.com/beacon-stack/atlas/internal/core/scan"
 	"github.com/beacon-stack/atlas/internal/core/sources"
 	"github.com/beacon-stack/atlas/internal/pulse"
 	"github.com/beacon-stack/atlas/internal/testutil"
@@ -88,6 +89,7 @@ func newTestEnvWith(t *testing.T, apiKey string, settings middleware.AuthSetting
 	dir := t.TempDir()
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
 	configPath := filepath.Join(dir, "config.yaml")
+	sqlDB := testutil.DB(t)
 	h := NewRouter(RouterConfig{
 		Auth:         config.Secret(apiKey),
 		AuthSettings: settings,
@@ -98,8 +100,9 @@ func newTestEnvWith(t *testing.T, apiKey string, settings middleware.AuthSetting
 		MediaRoots:   []string{dir},
 		WSHub:        ws.NewHub(logger),
 		Sources: &v1.SourcesDeps{
-			Sources: sources.New(testutil.DB(t), noPulse{}, sources.NewOwnerClient(nil), sources.Checker{Roots: []string{dir}}, logger),
+			Sources: sources.New(sqlDB, noPulse{}, sources.NewOwnerClient(nil), sources.Checker{Roots: []string{dir}}, logger),
 		},
+		Files: &v1.FilesDeps{DB: sqlDB, Scanner: scan.New(sqlDB, sources.Checker{Roots: []string{dir}}, time.Second, logger)},
 		Static: http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 			_, _ = w.Write([]byte("<!doctype html><title>spa</title>"))
 		}),
@@ -167,6 +170,9 @@ var protectedEndpoints = []struct{ method, path string }{
 	{"GET", "/api/v1/libraries"},
 	{"POST", "/api/v1/libraries/x/keep"},
 	{"DELETE", "/api/v1/libraries/x"},
+	{"GET", "/api/v1/files"},
+	{"GET", "/api/v1/files/x"},
+	{"POST", "/api/v1/scans"},
 	{"GET", "/api/openapi.json"},
 	{"GET", "/api/docs"},
 	// Unknown /api paths must not reveal which routes exist.

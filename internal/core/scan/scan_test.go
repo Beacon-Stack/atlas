@@ -1,0 +1,286 @@
+package scan
+
+import (
+	"context"
+	"database/sql"
+	"fmt"
+	"io"
+	"log/slog"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/beacon-stack/atlas/internal/core/sources"
+	dbgen "github.com/beacon-stack/atlas/internal/db/generated"
+	"github.com/beacon-stack/atlas/internal/testutil"
+)
+
+type env struct {
+	t    *testing.T
+	db   *sql.DB
+	q    *dbgen.Queries
+	s    *Scanner
+	root string // media root
+	lib  string // library folder
+}
+
+// newEnv makes a media root holding a "movies" library with n movies.
+func newEnv(t *testing.T, n int) *env {
+	t.Helper()
+	root := testutil.MediaRoot(t)
+	lib := filepath.Join(root, "movies")
+	for i := range n {
+		testutil.WriteFile(t, filepath.Join(lib, fmt.Sprintf("Movie %02d (2020)", i), fmt.Sprintf("Movie %02d.mkv", i)), "video")
+	}
+	db := testutil.DB(t)
+	q := dbgen.New(db)
+	const now = "2026-01-01T00:00:00Z"
+	ctx := context.Background()
+	if _, err := q.UpsertSource(ctx, dbgen.UpsertSourceParams{ID: "s1", PulseServiceID: "p1", Name: "prism", Kind: "movies", ApiUrl: "http://prism", Status: "online", CreatedAt: now, UpdatedAt: now}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := q.UpsertLibrary(ctx, dbgen.UpsertLibraryParams{ID: "l1", SourceID: "s1", OwnerLibraryID: "o1", Name: "Movies", RootPath: lib, State: "ok", CreatedAt: now, UpdatedAt: now}); err != nil {
+		t.Fatal(err)
+	}
+	checker := sources.Checker{Roots: []string{root}, Exclude: []string{filepath.Join(root, "torrents")}, Timeout: 5 * time.Second}
+	s := New(db, checker, 5*time.Second, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	return &env{t: t, db: db, q: q, s: s, root: root, lib: lib}
+}
+
+func (e *env) scan() {
+	e.t.Helper()
+	e.s.ScanAll(context.Background())
+}
+
+// rows returns class and missing mark by path relative to the library.
+func (e *env) rows() map[string]dbgen.File {
+	e.t.Helper()
+	rs, err := e.db.Query(`SELECT id FROM files`)
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	var ids []string
+	for rs.Next() {
+		var id string
+		if err := rs.Scan(&id); err != nil {
+			e.t.Fatal(err)
+		}
+		ids = append(ids, id)
+	}
+	_ = rs.Close()
+	out := map[string]dbgen.File{}
+	for _, id := range ids {
+		f, err := e.q.GetFile(context.Background(), id)
+		if err != nil {
+			e.t.Fatal(err)
+		}
+		out[f.RelPath] = f
+	}
+	return out
+}
+
+func (e *env) library() dbgen.Library {
+	e.t.Helper()
+	l, err := e.q.GetLibrary(context.Background(), "l1")
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	return l
+}
+
+func (e *env) missing() int {
+	n := 0
+	for _, f := range e.rows() {
+		if f.MissingSince != nil {
+			n++
+		}
+	}
+	return n
+}
+
+func TestScan_RecordsEveryFileAndLeavesOutWhatItShould(t *testing.T) {
+	e := newEnv(t, 2)
+	movie := filepath.Join(e.lib, "Movie 00 (2020)")
+	testutil.WriteFile(t, filepath.Join(movie, "Movie 00.en.srt"), "sub")
+	testutil.WriteFile(t, filepath.Join(movie, "Sample", "sample.mkv"), "s")
+	testutil.WriteFile(t, filepath.Join(movie, "poster.jpg"), "img")
+	// Left out: system folders, hidden folders, symlinks.
+	testutil.WriteFile(t, filepath.Join(e.lib, "#recycle", "old.mkv"), "x")
+	testutil.WriteFile(t, filepath.Join(e.lib, "@eaDir", "thumb.jpg"), "x")
+	testutil.WriteFile(t, filepath.Join(e.lib, ".hidden", "x.mkv"), "x")
+	if err := os.Symlink(e.lib, filepath.Join(e.lib, "loop")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join(movie, "Movie 00.mkv"), filepath.Join(movie, "link.mkv")); err != nil {
+		t.Fatal(err)
+	}
+	// A hardlink is recorded, with a link count that shows it.
+	if err := os.Link(filepath.Join(movie, "Movie 00.mkv"), filepath.Join(e.root, "seeding.mkv")); err != nil {
+		t.Fatal(err)
+	}
+
+	e.scan()
+	rows := e.rows()
+	want := map[string]string{
+		"Movie 00 (2020)/Movie 00.mkv":      "video",
+		"Movie 00 (2020)/Movie 00.en.srt":   "subtitle",
+		"Movie 00 (2020)/Sample/sample.mkv": "sample",
+		"Movie 00 (2020)/poster.jpg":        "image",
+		"Movie 01 (2020)/Movie 01.mkv":      "video",
+	}
+	if len(rows) != len(want) {
+		var got []string
+		for p := range rows {
+			got = append(got, p)
+		}
+		t.Fatalf("recorded %v; want exactly %d files", got, len(want))
+	}
+	for p, class := range want {
+		if rows[p].Class != class {
+			t.Errorf("%s: class = %q; want %q", p, rows[p].Class, class)
+		}
+	}
+	f := rows["Movie 00 (2020)/Movie 00.mkv"]
+	if f.Nlink != 2 || f.Inode == 0 {
+		t.Errorf("hard-linked file: nlink = %d, inode = %d; want 2 and a real inode", f.Nlink, f.Inode)
+	}
+	if f.Path != filepath.Join(e.lib, "Movie 00 (2020)", "Movie 00.mkv") || f.Name != "Movie 00.mkv" || f.Ext != ".mkv" || f.SizeBytes != 5 {
+		t.Errorf("file row = %+v", f)
+	}
+	l := e.library()
+	if l.FileCount != 5 || l.VideoCount != 2 || l.TotalBytes != 5+3+1+3+5 || l.LastScanAt == nil || l.LastScanError != "" {
+		t.Errorf("library totals = %d files, %d videos, %d bytes, at %v, error %q", l.FileCount, l.VideoCount, l.TotalBytes, l.LastScanAt, l.LastScanError)
+	}
+}
+
+func TestScan_FolderInsideTheExcludeListIsNeverRead(t *testing.T) {
+	root := testutil.MediaRoot(t)
+	// A library that contains the download folder.
+	testutil.WriteFile(t, filepath.Join(root, "a.mkv"), "x")
+	testutil.WriteFile(t, filepath.Join(root, "torrents", "seeding.mkv"), "x")
+	db := testutil.DB(t)
+	q := dbgen.New(db)
+	const now = "2026-01-01T00:00:00Z"
+	ctx := context.Background()
+	_, _ = q.UpsertSource(ctx, dbgen.UpsertSourceParams{ID: "s1", PulseServiceID: "p1", Name: "prism", Kind: "movies", ApiUrl: "u", Status: "online", CreatedAt: now, UpdatedAt: now})
+	_, _ = q.UpsertLibrary(ctx, dbgen.UpsertLibraryParams{ID: "l1", SourceID: "s1", OwnerLibraryID: "o1", Name: "All", RootPath: root, State: "ok", CreatedAt: now, UpdatedAt: now})
+	s := New(db, sources.Checker{Roots: []string{root}, Exclude: []string{filepath.Join(root, "torrents")}, Timeout: 5 * time.Second}, 5*time.Second, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	s.ScanAll(ctx)
+	var n int
+	var path string
+	if err := db.QueryRow(`SELECT COUNT(*), MIN(rel_path) FROM files`).Scan(&n, &path); err != nil {
+		t.Fatal(err)
+	}
+	if n != 1 || path != "a.mkv" {
+		t.Fatalf("recorded %d files (first %q); want only a.mkv", n, path)
+	}
+}
+
+func TestScan_ChangedFileIsUpdatedAndUnchangedOnesAreLeftAlone(t *testing.T) {
+	e := newEnv(t, 3)
+	e.scan()
+	before := e.rows()
+	path := filepath.Join(e.lib, "Movie 00 (2020)", "Movie 00.mkv")
+	if err := os.WriteFile(path, []byte("a longer video"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	e.scan()
+	after := e.rows()
+	if got := after["Movie 00 (2020)/Movie 00.mkv"]; got.SizeBytes != 14 || got.ID != before["Movie 00 (2020)/Movie 00.mkv"].ID {
+		t.Errorf("changed file = %+v; want size 14 and the same id", got)
+	}
+	if e.library().TotalBytes != 14+5+5 {
+		t.Errorf("total bytes = %d; want 24", e.library().TotalBytes)
+	}
+}
+
+// A file that is not found is first marked, and removed only when the
+// next scan does not find it either. One that comes back is unmarked.
+func TestScan_MissingIsTwoSteps(t *testing.T) {
+	e := newEnv(t, 12)
+	e.scan()
+	gone := filepath.Join(e.lib, "Movie 00 (2020)", "Movie 00.mkv")
+	back := filepath.Join(e.lib, "Movie 01 (2020)", "Movie 01.mkv")
+	for _, p := range []string{gone, back} {
+		if err := os.Remove(p); err != nil {
+			t.Fatal(err)
+		}
+	}
+	e.scan()
+	rows := e.rows()
+	if len(rows) != 12 || rows["Movie 00 (2020)/Movie 00.mkv"].MissingSince == nil || rows["Movie 01 (2020)/Movie 01.mkv"].MissingSince == nil {
+		t.Fatalf("after the first scan without them: %d rows, want 12 with both marked missing", len(rows))
+	}
+	if l := e.library(); l.FileCount != 10 {
+		t.Errorf("file count = %d; want 10 (missing files are not counted)", l.FileCount)
+	}
+
+	testutil.WriteFile(t, back, "video")
+	e.scan()
+	rows = e.rows()
+	if _, still := rows["Movie 00 (2020)/Movie 00.mkv"]; still {
+		t.Error("a file missing in two scans in a row must be removed")
+	}
+	if f, ok := rows["Movie 01 (2020)/Movie 01.mkv"]; !ok || f.MissingSince != nil {
+		t.Errorf("a file that came back must be kept and unmarked; got %+v (present %v)", f, ok)
+	}
+}
+
+// An unmounted or half-mounted share looks like a library that lost
+// most of its files. Nothing is recorded as gone on that evidence.
+func TestScan_MassDisappearanceMarksNothing(t *testing.T) {
+	e := newEnv(t, 12)
+	e.scan()
+	for i := range 5 {
+		if err := os.RemoveAll(filepath.Join(e.lib, fmt.Sprintf("Movie %02d (2020)", i))); err != nil {
+			t.Fatal(err)
+		}
+	}
+	e.scan()
+	e.scan()
+	if n := len(e.rows()); n != 12 {
+		t.Fatalf("rows = %d; want all 12 kept", n)
+	}
+	if n := e.missing(); n != 0 {
+		t.Fatalf("%d files marked missing; want none", n)
+	}
+	if l := e.library(); !strings.Contains(l.LastScanError, "5 of 12") {
+		t.Errorf("scan error = %q; want it to say 5 of 12 were not found", l.LastScanError)
+	}
+}
+
+func TestScan_UnreachableOrEmptyLibraryMarksNothing(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		damage func(e *env)
+	}{
+		{"the folder is gone", func(e *env) { _ = os.RemoveAll(e.lib) }},
+		{"the folder is empty", func(e *env) {
+			_ = os.RemoveAll(e.lib)
+			_ = os.Mkdir(e.lib, 0o755)
+		}},
+		{"only empty folders are left", func(e *env) {
+			_ = os.RemoveAll(e.lib)
+			_ = os.MkdirAll(filepath.Join(e.lib, "Movie 00 (2020)"), 0o755)
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			e := newEnv(t, 3)
+			e.scan()
+			tc.damage(e)
+			e.scan()
+			e.scan()
+			if n := len(e.rows()); n != 3 {
+				t.Fatalf("rows = %d; want all 3 kept", n)
+			}
+			if n := e.missing(); n != 0 {
+				t.Fatalf("%d files marked missing; want none", n)
+			}
+			if e.library().LastScanError == "" {
+				t.Error("the failed scan was not recorded on the library")
+			}
+		})
+	}
+}
