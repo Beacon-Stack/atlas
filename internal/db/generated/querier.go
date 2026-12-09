@@ -15,6 +15,7 @@ type Querier interface {
 	CountVideosByCodec(ctx context.Context) ([]CountVideosByCodecRow, error)
 	CountVideosByHDR(ctx context.Context) ([]CountVideosByHDRRow, error)
 	CountVideosByResolution(ctx context.Context) ([]CountVideosByResolutionRow, error)
+	DeleteDuplicateIgnore(ctx context.Context, arg DeleteDuplicateIgnoreParams) error
 	DeleteFile(ctx context.Context, id string) error
 	DeleteLibrary(ctx context.Context, id string) error
 	DeleteOwnerRecordsBySource(ctx context.Context, sourceID string) error
@@ -24,10 +25,14 @@ type Querier interface {
 	GetFile(ctx context.Context, id string) (File, error)
 	GetLibrary(ctx context.Context, id string) (Library, error)
 	GetProbeRaw(ctx context.Context, fileID string) (string, error)
+	InsertDuplicateIgnore(ctx context.Context, arg InsertDuplicateIgnoreParams) error
 	InsertFile(ctx context.Context, arg InsertFileParams) error
 	InsertOwnerRecord(ctx context.Context, arg InsertOwnerRecordParams) error
 	InsertStream(ctx context.Context, arg InsertStreamParams) error
+	ListDuplicateIgnores(ctx context.Context) ([]ListDuplicateIgnoresRow, error)
 	ListFileStatsByLibrary(ctx context.Context, libraryID string) ([]ListFileStatsByLibraryRow, error)
+	ListFilesForKeys(ctx context.Context) ([]ListFilesForKeysRow, error)
+	ListFilesToFingerprint(ctx context.Context, libraryID string) ([]ListFilesToFingerprintRow, error)
 	// Videos not read yet, and ones that failed before sqlc.arg(retry_before).
 	ListFilesToProbe(ctx context.Context, arg ListFilesToProbeParams) ([]ListFilesToProbeRow, error)
 	ListLibraries(ctx context.Context) ([]Library, error)
@@ -37,6 +42,8 @@ type Querier interface {
 	MarkFileMissing(ctx context.Context, arg MarkFileMissingParams) error
 	MarkLibraryOwnerMissing(ctx context.Context, arg MarkLibraryOwnerMissingParams) error
 	SetFileProbe(ctx context.Context, arg SetFileProbeParams) error
+	SetFileSampleHash(ctx context.Context, arg SetFileSampleHashParams) error
+	SetFileTitleKey(ctx context.Context, arg SetFileTitleKeyParams) error
 	SetLibraryKeepWithoutOwner(ctx context.Context, arg SetLibraryKeepWithoutOwnerParams) error
 	SetLibraryScanError(ctx context.Context, arg SetLibraryScanErrorParams) error
 	SetLibraryScanResult(ctx context.Context, arg SetLibraryScanResultParams) error

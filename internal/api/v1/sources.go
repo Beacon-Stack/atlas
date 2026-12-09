@@ -51,9 +51,9 @@ type libraryBody struct {
 	LastScanError string `json:"last_scan_error,omitempty" doc:"Why the last scan recorded nothing, or held something back"`
 	Scanning      bool   `json:"scanning" doc:"A scan of this library is running"`
 	ScanFound     int    `json:"scan_found" doc:"Files the running scan has seen so far"`
-	ScanStage     string `json:"scan_stage,omitempty" enum:"files,details" doc:"files: listing the folder. details: reading each video's tracks"`
-	ProbeDone     int    `json:"probe_done" doc:"Videos read so far in the details stage"`
-	ProbeTotal    int    `json:"probe_total" doc:"Videos the details stage has to read"`
+	ScanStage     string `json:"scan_stage,omitempty" enum:"files,details,fingerprints" doc:"files: listing the folder. details: reading each video's tracks. fingerprints: sampling each video's bytes"`
+	ProbeDone     int    `json:"probe_done" doc:"Videos done so far in the details or fingerprints stage"`
+	ProbeTotal    int    `json:"probe_total" doc:"Videos that stage has to go through"`
 	// How the files compare with what the owning app tracks.
 	TrackedCount   int64  `json:"tracked_count" doc:"Files the owning app has a record for"`
 	UntrackedCount int64  `json:"untracked_count" doc:"Videos the owning app has no record for"`

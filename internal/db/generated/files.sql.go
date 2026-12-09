@@ -136,7 +136,7 @@ func (q *Queries) DeleteStreamsByFile(ctx context.Context, fileID string) error 
 }
 
 const getFile = `-- name: GetFile :one
-SELECT id, library_id, path, rel_path, dir, name, ext, class, size_bytes, mtime_ns, dev, inode, nlink, first_seen_at, last_seen_at, missing_since, probe_state, probed_at, probe_error, container, duration_ms, bitrate, chapter_count, video_codec, width, height, resolution, hdr, bit_depth, fps, audio_codec, audio_profile, audio_channels, atmos, audio_langs, subtitle_langs, audio_count, subtitle_count, owner_state, owner_file_id, owner_title_id, owner_title, owner_year, season, episode, episode_title FROM files WHERE id = ?
+SELECT id, library_id, path, rel_path, dir, name, ext, class, size_bytes, mtime_ns, dev, inode, nlink, first_seen_at, last_seen_at, missing_since, probe_state, probed_at, probe_error, container, duration_ms, bitrate, chapter_count, video_codec, width, height, resolution, hdr, bit_depth, fps, audio_codec, audio_profile, audio_channels, atmos, audio_langs, subtitle_langs, audio_count, subtitle_count, owner_state, owner_file_id, owner_title_id, owner_title, owner_year, season, episode, episode_title, title_key, parsed_title, parsed_year, edition, part, sample_hash FROM files WHERE id = ?
 `
 
 func (q *Queries) GetFile(ctx context.Context, id string) (File, error) {
@@ -189,6 +189,12 @@ func (q *Queries) GetFile(ctx context.Context, id string) (File, error) {
 		&i.Season,
 		&i.Episode,
 		&i.EpisodeTitle,
+		&i.TitleKey,
+		&i.ParsedTitle,
+		&i.ParsedYear,
+		&i.Edition,
+		&i.Part,
+		&i.SampleHash,
 	)
 	return i, err
 }
@@ -568,7 +574,7 @@ UPDATE files SET
     class = ?, size_bytes = ?, mtime_ns = ?, dev = ?, inode = ?, nlink = ?,
     last_seen_at = ?, missing_since = NULL,
     -- The file changed or came back: what was read from it may be stale.
-    probe_state = ''
+    probe_state = '', sample_hash = ''
 WHERE id = ?
 `
 

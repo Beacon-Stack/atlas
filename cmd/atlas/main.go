@@ -26,6 +26,7 @@ import (
 	v1 "github.com/beacon-stack/atlas/internal/api/v1"
 	"github.com/beacon-stack/atlas/internal/api/ws"
 	"github.com/beacon-stack/atlas/internal/config"
+	"github.com/beacon-stack/atlas/internal/core/duplicates"
 	"github.com/beacon-stack/atlas/internal/core/mediaprobe"
 	"github.com/beacon-stack/atlas/internal/core/ownership"
 	"github.com/beacon-stack/atlas/internal/core/scan"
@@ -191,7 +192,14 @@ func run() error {
 	scanner := scan.New(database.SQL, checker, cfg.Scan.StallTimeout, logger)
 	scanner.SetProber(mediaprobe.New(ffprobePath, time.Minute), cfg.Scan.ProbeWorkers)
 	// After each listing, ask Pilot and Prism which of the files they track.
-	scanner.SetAfterWalk(ownership.New(database.SQL, pulseMgr, ownership.NewClient(nil), logger).Sync)
+	// Then work out which files are the same title.
+	owners := ownership.New(database.SQL, pulseMgr, ownership.NewClient(nil), logger)
+	scanner.SetAfterWalk(func(ctx context.Context) {
+		owners.Sync(ctx)
+		if _, err := duplicates.RefreshKeys(ctx, database.SQL); err != nil && ctx.Err() == nil {
+			logger.Warn("could not work out title keys", "error", err)
+		}
+	})
 	scanCtx, stopScan := context.WithCancel(context.Background())
 	scanDone := make(chan struct{})
 	go func() {

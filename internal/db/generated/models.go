@@ -4,6 +4,12 @@
 
 package db
 
+type DuplicateIgnore struct {
+	Kind      string `json:"kind"`
+	Key       string `json:"key"`
+	CreatedAt string `json:"createdAt"`
+}
+
 type File struct {
 	ID            string  `json:"id"`
 	LibraryID     string  `json:"libraryId"`
@@ -51,6 +57,12 @@ type File struct {
 	Season        *int64  `json:"season"`
 	Episode       *int64  `json:"episode"`
 	EpisodeTitle  string  `json:"episodeTitle"`
+	TitleKey      string  `json:"titleKey"`
+	ParsedTitle   string  `json:"parsedTitle"`
+	ParsedYear    int64   `json:"parsedYear"`
+	Edition       string  `json:"edition"`
+	Part          int64   `json:"part"`
+	SampleHash    string  `json:"sampleHash"`
 }
 
 type FileProbeRaw struct {

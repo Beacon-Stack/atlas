@@ -10,7 +10,7 @@ UPDATE files SET
     class = ?, size_bytes = ?, mtime_ns = ?, dev = ?, inode = ?, nlink = ?,
     last_seen_at = ?, missing_since = NULL,
     -- The file changed or came back: what was read from it may be stale.
-    probe_state = ''
+    probe_state = '', sample_hash = ''
 WHERE id = ?;
 
 -- name: MarkFileMissing :exec

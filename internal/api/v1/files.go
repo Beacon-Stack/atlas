@@ -60,6 +60,12 @@ type fileBody struct {
 	Season       *int64 `json:"season,omitempty" doc:"Episodes only"`
 	Episode      *int64 `json:"episode,omitempty" doc:"Episodes only"`
 	EpisodeTitle string `json:"episode_title,omitempty"`
+
+	// What the file's own name says.
+	ParsedTitle string `json:"parsed_title,omitempty" doc:"The title read from the file or folder name"`
+	ParsedYear  int64  `json:"parsed_year,omitempty"`
+	Edition     string `json:"edition,omitempty" doc:"A named cut in the file name: Extended, Director's Cut"`
+	Part        int64  `json:"part,omitempty" doc:"The part number of a film split over several files"`
 }
 
 type streamBody struct {
@@ -112,6 +118,7 @@ func toFileBody(f browse.File) fileBody {
 		AudioCount: f.AudioCount, SubtitleCount: f.SubtitleCount,
 		OwnerState: f.OwnerState, OwnerTitle: f.OwnerTitle, OwnerYear: f.OwnerYear,
 		Season: f.Season, Episode: f.Episode, EpisodeTitle: f.EpisodeTitle,
+		ParsedTitle: f.ParsedTitle, ParsedYear: f.ParsedYear, Edition: f.Edition, Part: f.Part,
 	}
 	if f.MissingSince != nil {
 		b.MissingSince = *f.MissingSince

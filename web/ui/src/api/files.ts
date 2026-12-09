@@ -56,6 +56,11 @@ export interface MediaFile {
   season?: number;
   episode?: number;
   episode_title?: string;
+  /** The title read from the file or folder name. */
+  parsed_title?: string;
+  parsed_year?: number;
+  edition?: string;
+  part?: number;
 }
 
 /** One track of a file. Mirrors streamBody in internal/api/v1/files.go. */

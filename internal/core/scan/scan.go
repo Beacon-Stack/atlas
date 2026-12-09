@@ -39,12 +39,13 @@ const (
 type Status struct {
 	LibraryID string
 	Running   bool
-	// Stage is StageFiles while the folders are walked and StageDetails
-	// while ffprobe reads the videos. Empty when nothing runs.
+	// Stage is StageFiles while the folders are walked, StageDetails
+	// while ffprobe reads the videos and StageFingerprints while their
+	// bytes are sampled. Empty when nothing runs.
 	Stage string
 	// Found is how many files the walk has seen so far.
 	Found int
-	// ProbeDone of ProbeTotal videos have been read, in StageDetails.
+	// ProbeDone of ProbeTotal videos are done, in the two later stages.
 	ProbeDone, ProbeTotal int
 }
 
@@ -179,12 +180,12 @@ func (s *Scanner) ScanAll(ctx context.Context) {
 	}
 	// Track details come after every library is listed, so the lists
 	// appear without waiting for ffprobe.
-	if s.prober == nil || !s.prober.Available() {
-		return
-	}
 	for _, lib := range libs {
 		if ctx.Err() != nil {
 			return
+		}
+		if s.prober == nil || !s.prober.Available() {
+			break
 		}
 		ok, failed, err := s.probeLibrary(ctx, lib)
 		switch {
@@ -195,6 +196,23 @@ func (s *Scanner) ScanAll(ctx context.Context) {
 		case ok+failed > 0:
 			s.logger.Info("track details read", "library", lib.Name, "read", ok, "failed", failed)
 		}
+	}
+	for _, lib := range libs {
+		if ctx.Err() != nil {
+			return
+		}
+		s.fingerprint(ctx, lib)
+	}
+}
+
+func (s *Scanner) fingerprint(ctx context.Context, lib dbgen.Library) {
+	done, err := s.fingerprintLibrary(ctx, lib)
+	switch {
+	case ctx.Err() != nil:
+	case err != nil:
+		s.logger.Warn("fingerprinting stopped", "library", lib.Name, "done", done, "error", err)
+	case done > 0:
+		s.logger.Info("videos fingerprinted", "library", lib.Name, "done", done)
 	}
 }
 
