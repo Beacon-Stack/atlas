@@ -84,7 +84,7 @@ export function pulseSummary(p: PulseStatus): {
         tone: "bad",
         label: "Not connected",
         detail:
-          "Pulse could not be reached, so other apps cannot find Atlas. Check the Pulse address and API key, then restart Atlas.",
+          "Pulse could not be reached, so Atlas cannot find your libraries. It tries again every few minutes and connects by itself once Pulse answers. If it never does, check the Pulse address and API key.",
       };
     default:
       return {

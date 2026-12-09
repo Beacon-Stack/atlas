@@ -24,7 +24,7 @@ type sourceBody struct {
 	SyncError    string `json:"sync_error,omitempty" doc:"Why the last read of its libraries failed"`
 	// Its list of tracked files, which Atlas compares with the disk.
 	RecordsSyncedAt    string `json:"records_synced_at,omitempty" doc:"When Atlas last read the complete list of files the app tracks, RFC3339 UTC"`
-	RecordsError       string `json:"records_error,omitempty" doc:"Why the last read of that list failed. The previous list stays in use"`
+	RecordsError       string `json:"records_error,omitempty" doc:"Why the last list was not used: it could not be read, or was held back. The previous list stays in use"`
 	RecordCount        int64  `json:"record_count" doc:"Files the app tracks, as of records_synced_at"`
 	RecordsWithoutFile int64  `json:"records_without_file" doc:"Of those, files Atlas did not find on disk"`
 }
@@ -59,6 +59,14 @@ type libraryBody struct {
 	UntrackedCount int64  `json:"untracked_count" doc:"Videos the owning app has no record for"`
 	OwnershipAt    string `json:"ownership_at,omitempty" doc:"When the two counts were last worked out, RFC3339 UTC"`
 	OwnershipError string `json:"ownership_error,omitempty" doc:"Why the last comparison could not be made; the counts are from the one before"`
+	// Folders the last scan could not read.
+	UnreadableFolders []unreadableFolderBody `json:"unreadable_folders" doc:"Folders inside the library that the last scan could not read. Their files are not listed; files Atlas knew there before stay as they were"`
+}
+
+type unreadableFolderBody struct {
+	Path   string `json:"path" doc:"Full path of the folder"`
+	Detail string `json:"detail" doc:"Why it could not be read, such as permission denied"`
+	Since  string `json:"since" doc:"When a scan first could not read it, RFC3339 UTC"`
 }
 
 type libraryIDInput struct {
@@ -193,6 +201,16 @@ func RegisterSourcesRoutes(api huma.API, deps SourcesDeps) {
 				owned[c.LibraryID] = oc
 			}
 		}
+		blind := map[string][]unreadableFolderBody{}
+		if deps.DB != nil {
+			folders, err := dbgen.New(deps.DB).ListUnreadableFolders(ctx)
+			if err != nil {
+				return nil, huma.Error500InternalServerError("could not read the unreadable folders")
+			}
+			for _, f := range folders {
+				blind[f.LibraryID] = append(blind[f.LibraryID], unreadableFolderBody{Path: f.Path, Detail: f.Detail, Since: f.Since})
+			}
+		}
 		var scanning map[string]scan.Status
 		if deps.Scanner != nil {
 			scanning = deps.Scanner.Statuses()
@@ -212,6 +230,10 @@ func RegisterSourcesRoutes(api huma.API, deps SourcesDeps) {
 				b.LastScanAt = *r.LastScanAt
 			}
 			b.TrackedCount, b.UntrackedCount = owned[r.ID].tracked, owned[r.ID].untracked
+			b.UnreadableFolders = blind[r.ID]
+			if b.UnreadableFolders == nil {
+				b.UnreadableFolders = []unreadableFolderBody{}
+			}
 			b.OwnershipError = records[r.SourceID].RecordsError
 			if at := records[r.SourceID].RecordsSyncedAt; at != nil {
 				b.OwnershipAt = *at

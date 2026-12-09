@@ -28,9 +28,13 @@ func TestParse(t *testing.T) {
 		{"Heat (1995)/heat-1080p.mkv", Parsed{Title: "Heat", Year: 1995}},
 		{"Heat (1995)/heat.extended.cd2.mkv", Parsed{Title: "Heat", Year: 1995, Edition: "Extended", Part: 2}},
 		// Episodes.
-		{"Killjoys (2015) Season 4 S04 (1080p BluRay x265)/Killjoys.S04E07.O.Mother,.Where.Art.Thou.1080p.10bit.BluRay.mkv", Parsed{Title: "Killjoys", Season: ip(4), Episode: ip(7)}},
+		{"Killjoys (2015) Season 4 S04 (1080p BluRay x265)/Killjoys.S04E07.O.Mother,.Where.Art.Thou.1080p.10bit.BluRay.mkv", Parsed{Title: "Killjoys", Year: 2015, Season: ip(4), Episode: ip(7)}},
 		{"How the Universe Works Season 6/How the Universe Works S06E05 Uranus & Neptune (1080p x265).mkv", Parsed{Title: "How the Universe Works", Season: ip(6), Episode: ip(5)}},
-		{"Andor (2022)/Season 01/Andor - S01E01 - Kassa.mkv", Parsed{Title: "Andor", Season: ip(1), Episode: ip(1)}},
+		// The series' year comes from its folder when the name lacks it.
+		{"Andor (2022)/Season 01/Andor - S01E01 - Kassa.mkv", Parsed{Title: "Andor", Year: 2022, Season: ip(1), Episode: ip(1)}},
+		{"Doctor Who (1963)/Season 01/Doctor.Who.S01E01.mkv", Parsed{Title: "Doctor Who", Year: 1963, Season: ip(1), Episode: ip(1)}},
+		// A folder named after something else gives no year.
+		{"Recorded 2019/Andor - S01E01.mkv", Parsed{Title: "Andor", Season: ip(1), Episode: ip(1)}},
 		{"Doctor Who (2005)/Doctor Who (2005) - s02e03.mkv", Parsed{Title: "Doctor Who", Year: 2005, Season: ip(2), Episode: ip(3)}},
 		// Nothing to go on.
 		{"New England Patriots Collection/Super Bowl XXXIX-Eagles.mp4", Parsed{Title: "Super Bowl XXXIX-Eagles"}},

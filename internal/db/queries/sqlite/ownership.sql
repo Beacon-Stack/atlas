@@ -7,7 +7,11 @@ VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 ON CONFLICT (source_id, owner_file_id) DO NOTHING;
 
 -- name: SetSourceRecordsResult :exec
-UPDATE sources SET records_synced_at = ?, records_error = '', record_count = ? WHERE id = ?;
+UPDATE sources SET records_synced_at = ?, records_error = '', record_count = ?, records_held = 0 WHERE id = ?;
+
+-- name: SetSourceRecordsHeld :exec
+-- A list was held back; the next one that says the same is accepted.
+UPDATE sources SET records_held = 1, records_error = ? WHERE id = ?;
 
 -- name: SetSourceRecordsError :exec
 UPDATE sources SET records_error = ? WHERE id = ?;

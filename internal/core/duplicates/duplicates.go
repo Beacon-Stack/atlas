@@ -183,6 +183,10 @@ func List(ctx context.Context, db *sql.DB, kind string, includeIgnored bool) ([]
 		return nil, err
 	}
 
+	if kind == KindTitle {
+		order = splitRemakes(order, byKey)
+	}
+
 	var groups []Group
 	for _, key := range order {
 		if ignored[key] && !includeIgnored {
@@ -200,6 +204,49 @@ func List(ctx context.Context, db *sql.DB, kind string, includeIgnored bool) ([]
 	}
 	sort.SliceStable(groups, func(i, j int) bool { return groups[i].ReclaimableBytes > groups[j].ReclaimableBytes })
 	return groups, nil
+}
+
+// splitRemakes divides a group of episodes that holds more than one
+// series of the same name ("Doctor Who" of 1963 and of 2005) into one
+// group per year, under the key with the year added. An episode's key
+// has no year, so only this keeps a remake from being reported as a
+// copy. In such a group a file whose year is not known could belong to
+// either series and is left out. Groups with one year, or none, stay as
+// they are. It returns the new order of keys and changes byKey to match.
+func splitRemakes(order []string, byKey map[string][]browse.File) []string {
+	yearOf := func(f browse.File) int64 {
+		if f.OwnerState == "tracked" && f.OwnerTitle != "" {
+			return f.OwnerYear
+		}
+		return f.ParsedYear
+	}
+	var out []string
+	for _, key := range order {
+		files := byKey[key]
+		years := map[int64]bool{}
+		for _, f := range files {
+			if y := yearOf(f); y != 0 {
+				years[y] = true
+			}
+		}
+		if !strings.HasPrefix(key, "e|") || len(years) < 2 {
+			out = append(out, key)
+			continue
+		}
+		delete(byKey, key)
+		for _, f := range files {
+			y := yearOf(f)
+			if y == 0 {
+				continue
+			}
+			sub := key + "|" + strconv.FormatInt(y, 10)
+			if _, seen := byKey[sub]; !seen {
+				out = append(out, sub)
+			}
+			byKey[sub] = append(byKey[sub], f)
+		}
+	}
+	return out
 }
 
 // collapseLinks merges names of the same file on disk into one member.

@@ -327,3 +327,22 @@ func TestOwnerClient_Libraries(t *testing.T) {
 		t.Error("a refused key must be an error")
 	}
 }
+
+// The exclude list may name a folder through a symlink. A library at the
+// folder's real path is excluded all the same.
+func TestChecker_ExcludeWrittenThroughASymlink(t *testing.T) {
+	root := testutil.MediaRoot(t)
+	mkdirWithFile(t, filepath.Join(root, "shares", "nas", "torrents", "tv"))
+	if err := os.Symlink(filepath.Join(root, "shares", "nas"), filepath.Join(root, "nas")); err != nil {
+		t.Fatal(err)
+	}
+	c := Checker{Roots: []string{root}, Exclude: []string{filepath.Join(root, "nas", "torrents")}, Timeout: 5 * time.Second}
+	for _, path := range []string{
+		filepath.Join(root, "nas", "torrents", "tv"),
+		filepath.Join(root, "shares", "nas", "torrents", "tv"),
+	} {
+		if got := c.Check(path); got.State != StateExcluded {
+			t.Errorf("%s: state = %q (%s); want %q", path, got.State, got.Detail, StateExcluded)
+		}
+	}
+}

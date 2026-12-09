@@ -1,5 +1,9 @@
 -- name: ListFileStatsByLibrary :many
-SELECT id, path, size_bytes, mtime_ns, inode, nlink, missing_since FROM files WHERE library_id = ?;
+SELECT id, path, class, size_bytes, mtime_ns, inode, nlink, missing_since FROM files WHERE library_id = ?;
+
+-- name: SetFileClass :exec
+-- The rules that sort files by name changed; the file itself did not.
+UPDATE files SET class = ? WHERE id = ?;
 
 -- name: InsertFile :exec
 INSERT INTO files (id, library_id, path, rel_path, dir, name, ext, class, size_bytes, mtime_ns, dev, inode, nlink, first_seen_at, last_seen_at)

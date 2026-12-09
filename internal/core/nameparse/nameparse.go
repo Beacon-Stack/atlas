@@ -108,6 +108,9 @@ func Parse(relPath string) Parsed {
 				p.Title = fp.Title
 			}
 		}
+		if p.Year == 0 && p.Title != "" {
+			p.Year = seriesYear(relPath, p.Title)
+		}
 		return p
 	}
 
@@ -122,6 +125,21 @@ func Parse(relPath string) Parsed {
 		}
 	}
 	return p
+}
+
+// seriesYear looks for the series' year in the folders above an episode:
+// "Doctor Who (2005)/Season 01/Doctor.Who.S01E01.mkv" is from 2005. The
+// year tells remakes with one name apart. Only a folder named after the
+// same title counts, nearest first; 0 when none gives a year.
+func seriesYear(relPath, title string) int {
+	parts := strings.Split(relPath, "/")
+	want := normalize(title)
+	for i := len(parts) - 2; i >= 0; i-- {
+		if fp := parseMovie(parts[i]); fp.Year != 0 && normalize(fp.Title) == want {
+			return fp.Year
+		}
+	}
+	return 0
 }
 
 func parseEpisode(name string) (Parsed, bool) {
@@ -208,7 +226,9 @@ func clean(s string) string {
 }
 
 // Key identifies a title for grouping: files with the same key are the
-// same movie cut and part, or the same episode. It is empty when there is
+// same movie cut and part, or the same episode. An episode's key leaves
+// the year out, because many file names do not give it; the duplicates
+// report tells remakes apart by the year where it is known. It is empty when there is
 // not enough to go on (a movie without a year, anything without a title),
 // and such a file is grouped with nothing.
 func Key(title string, year int, season, episode *int, edition string, part int) string {

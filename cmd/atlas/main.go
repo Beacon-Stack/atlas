@@ -29,6 +29,7 @@ import (
 	"github.com/beacon-stack/atlas/internal/core/duplicates"
 	"github.com/beacon-stack/atlas/internal/core/mediaprobe"
 	"github.com/beacon-stack/atlas/internal/core/ownership"
+	"github.com/beacon-stack/atlas/internal/core/removal"
 	"github.com/beacon-stack/atlas/internal/core/scan"
 	"github.com/beacon-stack/atlas/internal/core/sources"
 	"github.com/beacon-stack/atlas/internal/db"
@@ -211,6 +212,37 @@ func run() error {
 		<-scanDone
 	}()
 
+	// ── Pulse answering late ──────────────────────────────────────────────
+	// When the first registration fails, the first sync and scan find no
+	// libraries. Once Pulse does answer, read them and scan at once
+	// instead of waiting for the next scheduled runs.
+	lateDone := make(chan struct{})
+	go func() {
+		defer close(lateDone)
+		select {
+		case <-pulseMgr.Done():
+		case <-syncCtx.Done():
+			return
+		}
+		if pulseMgr.Status().State != pulse.StateFailed {
+			return
+		}
+		select {
+		case <-pulseMgr.Connected():
+			logger.Info("pulse is reachable now; reading the libraries")
+			if _, err := sourceSvc.Sync(syncCtx); err == nil {
+				scanner.Wake()
+			}
+		case <-syncCtx.Done():
+		}
+	}()
+	// At shutdown this runs before the defers above it: end the sync it
+	// may be in and wait for it, so the database is still open.
+	defer func() {
+		stopSync()
+		<-lateDone
+	}()
+
 	// ── HTTP server ───────────────────────────────────────────────────────
 	router := api.NewRouter(api.RouterConfig{
 		Auth: cfg.Auth.APIKey,
@@ -230,9 +262,11 @@ func run() error {
 		PulseStatus: pulseMgr.Status,
 		Sources:     &v1.SourcesDeps{Sources: sourceSvc, PulseEnabled: func() bool { return cfg.Pulse.URL != "" }, Scanner: scanner, DB: database.SQL},
 		Files:       &v1.FilesDeps{DB: database.SQL, Scanner: scanner},
-		LogSystem:   logSystem,
-		DockerLogs:  beaconlog.NewDockerLogsReader(),
-		Static:      web.ServeStatic(),
+		// Asks Prism or Pilot to review a file; removes nothing itself.
+		Removal:    removal.New(database.SQL, pulseMgr, nil, logger),
+		LogSystem:  logSystem,
+		DockerLogs: beaconlog.NewDockerLogsReader(),
+		Static:     web.ServeStatic(),
 	})
 
 	addr := net.JoinHostPort(cfg.Server.Host, strconv.Itoa(cfg.Server.Port))

@@ -314,12 +314,13 @@ func (q *Queries) InsertStream(ctx context.Context, arg InsertStreamParams) erro
 }
 
 const listFileStatsByLibrary = `-- name: ListFileStatsByLibrary :many
-SELECT id, path, size_bytes, mtime_ns, inode, nlink, missing_since FROM files WHERE library_id = ?
+SELECT id, path, class, size_bytes, mtime_ns, inode, nlink, missing_since FROM files WHERE library_id = ?
 `
 
 type ListFileStatsByLibraryRow struct {
 	ID           string  `json:"id"`
 	Path         string  `json:"path"`
+	Class        string  `json:"class"`
 	SizeBytes    int64   `json:"sizeBytes"`
 	MtimeNs      int64   `json:"mtimeNs"`
 	Inode        int64   `json:"inode"`
@@ -339,6 +340,7 @@ func (q *Queries) ListFileStatsByLibrary(ctx context.Context, libraryID string) 
 		if err := rows.Scan(
 			&i.ID,
 			&i.Path,
+			&i.Class,
 			&i.SizeBytes,
 			&i.MtimeNs,
 			&i.Inode,
@@ -462,6 +464,21 @@ type MarkFileMissingParams struct {
 
 func (q *Queries) MarkFileMissing(ctx context.Context, arg MarkFileMissingParams) error {
 	_, err := q.db.ExecContext(ctx, markFileMissing, arg.MissingSince, arg.ID)
+	return err
+}
+
+const setFileClass = `-- name: SetFileClass :exec
+UPDATE files SET class = ? WHERE id = ?
+`
+
+type SetFileClassParams struct {
+	Class string `json:"class"`
+	ID    string `json:"id"`
+}
+
+// The rules that sort files by name changed; the file itself did not.
+func (q *Queries) SetFileClass(ctx context.Context, arg SetFileClassParams) error {
+	_, err := q.db.ExecContext(ctx, setFileClass, arg.Class, arg.ID)
 	return err
 }
 

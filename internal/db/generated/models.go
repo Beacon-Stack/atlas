@@ -105,6 +105,16 @@ type OwnerRecord struct {
 	Quality      string `json:"quality"`
 }
 
+type RemovalRequest struct {
+	FileID      string `json:"fileId"`
+	SourceID    string `json:"sourceId"`
+	RemoteID    string `json:"remoteId"`
+	Status      string `json:"status"`
+	Detail      string `json:"detail"`
+	RequestedAt string `json:"requestedAt"`
+	CheckedAt   string `json:"checkedAt"`
+}
+
 type Source struct {
 	ID              string  `json:"id"`
 	PulseServiceID  string  `json:"pulseServiceId"`
@@ -118,6 +128,7 @@ type Source struct {
 	RecordsSyncedAt *string `json:"recordsSyncedAt"`
 	RecordsError    string  `json:"recordsError"`
 	RecordCount     int64   `json:"recordCount"`
+	RecordsHeld     int64   `json:"recordsHeld"`
 }
 
 type Stream struct {
@@ -143,4 +154,11 @@ type Stream struct {
 	ChannelLayout   string  `json:"channelLayout"`
 	Atmos           int64   `json:"atmos"`
 	TextBased       int64   `json:"textBased"`
+}
+
+type UnreadableFolder struct {
+	LibraryID string `json:"libraryId"`
+	Path      string `json:"path"`
+	Detail    string `json:"detail"`
+	Since     string `json:"since"`
 }

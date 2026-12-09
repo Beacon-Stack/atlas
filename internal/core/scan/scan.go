@@ -20,6 +20,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/beacon-stack/atlas/internal/core/classify"
+	"github.com/beacon-stack/atlas/internal/core/pathguard"
 	"github.com/beacon-stack/atlas/internal/core/sources"
 	dbgen "github.com/beacon-stack/atlas/internal/db/generated"
 )
@@ -65,7 +66,6 @@ type Scanner struct {
 	db      *sql.DB
 	q       *dbgen.Queries
 	checker sources.Checker
-	exclude []string
 	stall   time.Duration
 	logger  *slog.Logger
 	now     func() time.Time
@@ -93,7 +93,7 @@ func New(db *sql.DB, checker sources.Checker, stall time.Duration, logger *slog.
 		stall = time.Minute
 	}
 	return &Scanner{
-		db: db, q: dbgen.New(db), checker: checker, exclude: checker.Exclude, stall: stall,
+		db: db, q: dbgen.New(db), checker: checker, stall: stall,
 		logger: logger, now: time.Now, status: map[string]Status{}, wake: make(chan struct{}, 1),
 	}
 }
@@ -229,7 +229,7 @@ func (s *Scanner) scanLibrary(ctx context.Context, lib dbgen.Library) (Outcome, 
 	s.setStatus(Status{LibraryID: lib.ID, Running: true, Stage: StageFiles})
 	defer s.setStatus(Status{LibraryID: lib.ID})
 
-	files, err := walk(ctx, root, s.exclude, s.stall, func(n int) {
+	files, blind, err := walk(ctx, root, lib.RootPath, s.checker.ExcludeResolved(), s.stall, func(n int) {
 		s.setStatus(Status{LibraryID: lib.ID, Running: true, Stage: StageFiles, Found: n})
 	})
 	if err != nil {
@@ -240,16 +240,16 @@ func (s *Scanner) scanLibrary(ctx context.Context, lib dbgen.Library) (Outcome, 
 	if len(files) == 0 {
 		return Outcome{}, errors.New("not recorded: the folder had no files in it; its share may have gone offline")
 	}
-	return s.store(ctx, lib, files)
+	return s.store(ctx, lib, files, blind)
 }
 
 type change struct {
-	kind  int // 0 insert, 1 update, 2 mark missing, 3 delete
+	kind  int // 0 insert, 1 update, 2 mark missing, 3 delete, 4 new class only
 	id    string
 	found found
 }
 
-func (s *Scanner) store(ctx context.Context, lib dbgen.Library, files []found) (Outcome, error) {
+func (s *Scanner) store(ctx context.Context, lib dbgen.Library, files []found, blind []unreadable) (Outcome, error) {
 	known, err := s.q.ListFileStatsByLibrary(ctx, lib.ID)
 	if err != nil {
 		return Outcome{}, err
@@ -280,13 +280,29 @@ func (s *Scanner) store(ctx context.Context, lib dbgen.Library, files []found) (
 		case k.MissingSince != nil || k.SizeBytes != f.size || k.MtimeNs != f.mtimeNs || k.Inode != f.inode || k.Nlink != f.nlink:
 			changes = append(changes, change{kind: 1, id: k.ID, found: f})
 			out.Changed++
+		case k.Class != classify.Class(f.relPath):
+			// The file is as it was; the rules that sort files by name
+			// are not. What was read from it stays good.
+			changes = append(changes, change{kind: 4, id: k.ID, found: f})
 		}
+	}
+
+	// Folders the walk could not read, by the path their files are
+	// recorded under.
+	blindPaths := make([]string, len(blind))
+	for i, b := range blind {
+		blindPaths[i] = filepath.Join(lib.RootPath, b.relPath)
 	}
 
 	var gone []dbgen.ListFileStatsByLibraryRow
 	newlyGone := 0
 	for _, k := range known {
 		if seen[k.Path] {
+			continue
+		}
+		// Nothing is known this time about a file under a folder that
+		// could not be read. Its row stays exactly as it is.
+		if pathguard.Inside(k.Path, blindPaths) {
 			continue
 		}
 		// A file the scan no longer records (the rules for what to leave
@@ -330,14 +346,52 @@ func (s *Scanner) store(ctx context.Context, lib dbgen.Library, files []found) (
 		}
 	}
 
+	if err := s.storeUnreadable(ctx, lib.ID, blind, blindPaths, now); err != nil {
+		return out, err
+	}
+
 	scanErr := ""
 	if massGone {
-		scanErr = fmt.Sprintf("%d of %d files were not found. That is too many to be believed at once, so none was marked missing. If they really are gone, scan again after checking the folder.", newlyGone, present)
+		scanErr = fmt.Sprintf("%d of %d files were not found. That is too many to be believed at once, so none was marked missing. If they really are gone, Atlas goes on listing them for now.", newlyGone, present)
 	}
 	if err := s.q.SetLibraryScanResult(ctx, dbgen.SetLibraryScanResultParams{At: &now, Error: scanErr, ID: lib.ID}); err != nil {
 		return out, err
 	}
 	return out, nil
+}
+
+// storeUnreadable brings the library's list of folders that could not be
+// read in step with what this walk found: new ones are added, and ones
+// the walk could read again (or no longer found) are dropped.
+func (s *Scanner) storeUnreadable(ctx context.Context, libraryID string, blind []unreadable, paths []string, now string) error {
+	before, err := s.q.ListUnreadableFoldersByLibrary(ctx, libraryID)
+	if err != nil || (len(before) == 0 && len(blind) == 0) {
+		return err
+	}
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+	q := s.q.WithTx(tx)
+	still := make(map[string]bool, len(blind))
+	for i, b := range blind {
+		still[paths[i]] = true
+		if err := q.UpsertUnreadableFolder(ctx, dbgen.UpsertUnreadableFolderParams{
+			LibraryID: libraryID, Path: paths[i], Detail: b.detail, Since: now,
+		}); err != nil {
+			return err
+		}
+	}
+	for _, f := range before {
+		if still[f.Path] {
+			continue
+		}
+		if err := q.DeleteUnreadableFolder(ctx, dbgen.DeleteUnreadableFolderParams{LibraryID: libraryID, Path: f.Path}); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
 }
 
 // apply writes one batch in a transaction. Only the transaction's
@@ -369,6 +423,8 @@ func (s *Scanner) apply(ctx context.Context, libraryID string, batch []change, n
 			err = q.MarkFileMissing(ctx, dbgen.MarkFileMissingParams{MissingSince: &now, ID: c.id})
 		case 3:
 			err = q.DeleteFile(ctx, c.id)
+		case 4:
+			err = q.SetFileClass(ctx, dbgen.SetFileClassParams{Class: classify.Class(f.relPath), ID: c.id})
 		}
 		if err != nil {
 			return err

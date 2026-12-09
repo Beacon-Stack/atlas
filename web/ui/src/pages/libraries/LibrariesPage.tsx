@@ -108,6 +108,73 @@ function capitalize(s: string): string {
   return s ? s[0].toUpperCase() + s.slice(1) : s;
 }
 
+/** "1 folder could not be read", "3 folders could not be read". */
+export function unreadableHeading(n: number): string {
+  return n === 1
+    ? "1 folder could not be read"
+    : `${n.toLocaleString("en-US")} folders could not be read`;
+}
+
+/** Every folder the last scans could not read, across the libraries. */
+function UnreadableFolders({ libs }: { libs: Library[] }) {
+  const rows = libs.flatMap((l) =>
+    l.unreadable_folders.map((f) => ({ ...f, library: l.name })),
+  );
+  if (rows.length === 0) return null;
+  return (
+    <section
+      style={{
+        ...card,
+        marginBottom: 16,
+        borderColor: "var(--color-warning)",
+      }}
+      aria-labelledby="lib-unreadable"
+    >
+      <p
+        id="lib-unreadable"
+        role="alert"
+        style={{
+          margin: 0,
+          fontSize: 14,
+          fontWeight: 600,
+          color: "var(--color-text-primary)",
+        }}
+      >
+        {unreadableHeading(rows.length)}
+      </p>
+      <p style={hint}>
+        Atlas left these folders out of the last scan, so files in them are not
+        listed. Files it already knew there are kept as they were. Check that
+        the user Atlas runs as may read each folder, then scan again.
+      </p>
+      {rows.map((f) => (
+        <div
+          key={f.path}
+          style={{
+            marginTop: 10,
+            paddingTop: 10,
+            borderTop: "1px solid var(--color-border-subtle)",
+          }}
+        >
+          <p
+            style={{
+              ...mono,
+              margin: 0,
+              color: "var(--color-text-primary)",
+              overflowWrap: "anywhere",
+            }}
+          >
+            {f.path}
+          </p>
+          <p style={{ ...hint, margin: "2px 0 0" }}>
+            {f.library} · {f.detail} · first seen {timeAgo(f.since)}
+          </p>
+        </div>
+      ))}
+    </section>
+  );
+}
+
 const button = {
   padding: "6px 12px",
   fontSize: 13,
@@ -380,6 +447,7 @@ export default function LibrariesPage() {
 
       {sources.data && sources.data.sources.length > 0 && (
         <>
+          <UnreadableFolders libs={libs} />
           {waiting > 0 && (
             <p
               style={{

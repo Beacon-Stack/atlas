@@ -105,3 +105,11 @@
   animation: shimmer 1.5s infinite;
   border-radius: 4px;
 }
+
+/* A table row that opens a page when clicked anywhere (lib/rowLink.ts). */
+tr.row-link {
+  cursor: pointer;
+}
+tr.row-link:hover > td {
+  background: var(--color-bg-elevated);
+}

@@ -69,9 +69,12 @@ func TestClient_Episodes(t *testing.T) {
 	srv := serve(t, map[string]any{
 		"/api/v1/series?page=1": m{"total": 2, "series": []m{
 			{"id": "s1", "title": "The Wire", "year": 2002, "episode_file_count": 2},
-			// No files: its routes are not served, so asking would fail.
-			{"id": "s2", "title": "Empty", "year": 2020, "episode_file_count": 0},
+			// Pilot's count says no files, but the series has one. The
+			// count is not trusted: the series is asked all the same.
+			{"id": "s2", "title": "Miscounted", "year": 2020, "episode_file_count": 0},
 		}},
+		"/api/v1/series/s2/files":   []m{{"id": "f3", "episode_id": "x", "path": "/data/tv/Miscounted/S01E01.mkv"}},
+		"/api/v1/series/s2/seasons": []m{},
 		"/api/v1/series/s1/files": []m{
 			{"id": "f1", "episode_id": "e2", "path": "/data/tv/The Wire/S01E02.mkv", "size_bytes": 5},
 			{"id": "f2", "episode_id": "gone", "path": "/data/tv/The Wire/orphan.mkv"},
@@ -87,8 +90,11 @@ func TestClient_Episodes(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(got) != 2 {
-		t.Fatalf("got %d records; want 2", len(got))
+	if len(got) != 3 {
+		t.Fatalf("got %d records; want 3", len(got))
+	}
+	if r := got[2]; r.Title != "Miscounted" || r.Path != "/data/tv/Miscounted/S01E01.mkv" {
+		t.Errorf("the series Pilot miscounted: record = %+v", r)
 	}
 	if r := got[0]; r.Title != "The Wire" || r.Season == nil || *r.Season != 1 || *r.Episode != 2 || r.EpisodeTitle != "The Detail" {
 		t.Errorf("episode record = %+v", r)
@@ -114,6 +120,38 @@ func TestClient_AnyFailureFailsTheWholeList(t *testing.T) {
 	}
 	if _, err := NewClient(nil).Records(context.Background(), "music", srv.URL, "key"); err == nil {
 		t.Error("unknown kind must fail")
+	}
+}
+
+// The title list is read in pages cut by position. When it changes
+// during the read a title can be skipped, so such a list is refused.
+func TestClient_ListThatChangedWhileReadIsRefused(t *testing.T) {
+	files := []m{}
+	for name, routes := range map[string]map[string]any{
+		"a title was removed: the total fell and one was skipped": {
+			"/api/v1/movies?page=1": m{"total": 3, "movies": []m{{"id": "m1"}}},
+			"/api/v1/movies?page=2": m{"total": 2, "movies": []m{{"id": "m3"}}},
+		},
+		"a title was added: one came twice": {
+			"/api/v1/movies?page=1": m{"total": 2, "movies": []m{{"id": "m1"}}},
+			"/api/v1/movies?page=2": m{"total": 2, "movies": []m{{"id": "m1"}}},
+			"/api/v1/movies?page=3": m{"total": 2, "movies": []m{}},
+		},
+		"the list ended short of its total": {
+			"/api/v1/movies?page=1": m{"total": 2, "movies": []m{{"id": "m1"}}},
+			"/api/v1/movies?page=2": m{"total": 2, "movies": []m{}},
+		},
+		"no total in the answer": {
+			"/api/v1/movies?page=1": m{"movies": []m{{"id": "m1"}}},
+		},
+	} {
+		for _, id := range []string{"m1", "m2", "m3"} {
+			routes["/api/v1/movies/"+id+"/files"] = files
+		}
+		srv := serve(t, routes)
+		if got, err := NewClient(nil).Records(context.Background(), "movies", srv.URL, "key"); err == nil {
+			t.Errorf("%s: got %d records and no error", name, len(got))
+		}
 	}
 }
 
@@ -299,5 +337,51 @@ func TestSync_PulseDownOrAppUnregisteredKeepsThePreviousState(t *testing.T) {
 	e.check(matched)
 	if msg := e.recordsError("prism"); !strings.Contains(msg, "not registered") {
 		t.Errorf("prism records_error = %q", msg)
+	}
+}
+
+// An app answering from an empty or reset database would untrack
+// everything at once. The first such list is held back; the same answer
+// again is believed.
+func TestSync_SuddenDropIsHeldBackOnce(t *testing.T) {
+	e := newEnv(t)
+	var recs []Record
+	for i := range 12 {
+		path := fmt.Sprintf("/data/movies/M%02d/M%02d.mkv", i, i)
+		if _, err := e.db.Exec(`INSERT INTO files (id, library_id, path, rel_path, dir, name, ext, class, size_bytes, mtime_ns, first_seen_at, last_seen_at)
+		      VALUES (?, 'lib-prism', ?, ?, '/', ?, '.mkv', 'video', 1, 0, 'x', 'x')`, path, path, path, path); err != nil {
+			t.Fatal(err)
+		}
+		recs = append(recs, Record{FileID: fmt.Sprintf("f%d", i), Path: path, TitleID: "m", Title: "M", Year: 2000})
+	}
+	e.list.records["http://prism"] = recs
+	ctx := context.Background()
+	e.svc.Sync(ctx)
+	e.check(map[string]string{"/data/movies/M00/M00.mkv": "tracked|M"})
+
+	// Prism answers with nothing.
+	e.list.records["http://prism"] = nil
+	e.svc.Sync(ctx)
+	e.check(map[string]string{"/data/movies/M00/M00.mkv": "tracked|M", "/data/movies/M11/M11.mkv": "tracked|M"})
+	if msg := e.recordsError("prism"); !strings.Contains(msg, "0 of the 12") {
+		t.Errorf("records_error = %q; want it to say 0 of the 12", msg)
+	}
+
+	// A smaller loss in between is applied as usual and ends the doubt.
+	e.list.records["http://prism"] = recs[:11]
+	e.svc.Sync(ctx)
+	e.check(map[string]string{"/data/movies/M00/M00.mkv": "tracked|M", "/data/movies/M11/M11.mkv": "untracked|"})
+	if msg := e.recordsError("prism"); msg != "" {
+		t.Errorf("records_error = %q; want none", msg)
+	}
+
+	// Nothing, twice in a row: the second time it is true.
+	e.list.records["http://prism"] = nil
+	e.svc.Sync(ctx)
+	e.check(map[string]string{"/data/movies/M00/M00.mkv": "tracked|M"})
+	e.svc.Sync(ctx)
+	e.check(map[string]string{"/data/movies/M00/M00.mkv": "untracked|"})
+	if msg := e.recordsError("prism"); msg != "" {
+		t.Errorf("records_error = %q; want none once the list is accepted", msg)
 	}
 }
