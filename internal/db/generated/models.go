@@ -5,22 +5,49 @@
 package db
 
 type File struct {
-	ID           string  `json:"id"`
-	LibraryID    string  `json:"libraryId"`
-	Path         string  `json:"path"`
-	RelPath      string  `json:"relPath"`
-	Dir          string  `json:"dir"`
-	Name         string  `json:"name"`
-	Ext          string  `json:"ext"`
-	Class        string  `json:"class"`
-	SizeBytes    int64   `json:"sizeBytes"`
-	MtimeNs      int64   `json:"mtimeNs"`
-	Dev          int64   `json:"dev"`
-	Inode        int64   `json:"inode"`
-	Nlink        int64   `json:"nlink"`
-	FirstSeenAt  string  `json:"firstSeenAt"`
-	LastSeenAt   string  `json:"lastSeenAt"`
-	MissingSince *string `json:"missingSince"`
+	ID            string  `json:"id"`
+	LibraryID     string  `json:"libraryId"`
+	Path          string  `json:"path"`
+	RelPath       string  `json:"relPath"`
+	Dir           string  `json:"dir"`
+	Name          string  `json:"name"`
+	Ext           string  `json:"ext"`
+	Class         string  `json:"class"`
+	SizeBytes     int64   `json:"sizeBytes"`
+	MtimeNs       int64   `json:"mtimeNs"`
+	Dev           int64   `json:"dev"`
+	Inode         int64   `json:"inode"`
+	Nlink         int64   `json:"nlink"`
+	FirstSeenAt   string  `json:"firstSeenAt"`
+	LastSeenAt    string  `json:"lastSeenAt"`
+	MissingSince  *string `json:"missingSince"`
+	ProbeState    string  `json:"probeState"`
+	ProbedAt      *string `json:"probedAt"`
+	ProbeError    string  `json:"probeError"`
+	Container     string  `json:"container"`
+	DurationMs    int64   `json:"durationMs"`
+	Bitrate       int64   `json:"bitrate"`
+	ChapterCount  int64   `json:"chapterCount"`
+	VideoCodec    string  `json:"videoCodec"`
+	Width         int64   `json:"width"`
+	Height        int64   `json:"height"`
+	Resolution    string  `json:"resolution"`
+	Hdr           string  `json:"hdr"`
+	BitDepth      int64   `json:"bitDepth"`
+	Fps           float64 `json:"fps"`
+	AudioCodec    string  `json:"audioCodec"`
+	AudioProfile  string  `json:"audioProfile"`
+	AudioChannels int64   `json:"audioChannels"`
+	Atmos         int64   `json:"atmos"`
+	AudioLangs    string  `json:"audioLangs"`
+	SubtitleLangs string  `json:"subtitleLangs"`
+	AudioCount    int64   `json:"audioCount"`
+	SubtitleCount int64   `json:"subtitleCount"`
+}
+
+type FileProbeRaw struct {
+	FileID string `json:"fileId"`
+	Json   string `json:"json"`
 }
 
 type Library struct {
@@ -54,4 +81,29 @@ type Source struct {
 	LastSyncedAt   *string `json:"lastSyncedAt"`
 	CreatedAt      string  `json:"createdAt"`
 	UpdatedAt      string  `json:"updatedAt"`
+}
+
+type Stream struct {
+	FileID          string  `json:"fileId"`
+	Idx             int64   `json:"idx"`
+	Kind            string  `json:"kind"`
+	Codec           string  `json:"codec"`
+	Profile         string  `json:"profile"`
+	Language        string  `json:"language"`
+	Title           string  `json:"title"`
+	IsDefault       int64   `json:"isDefault"`
+	Forced          int64   `json:"forced"`
+	HearingImpaired int64   `json:"hearingImpaired"`
+	Commentary      int64   `json:"commentary"`
+	Bitrate         int64   `json:"bitrate"`
+	Width           int64   `json:"width"`
+	Height          int64   `json:"height"`
+	Fps             float64 `json:"fps"`
+	BitDepth        int64   `json:"bitDepth"`
+	Hdr             string  `json:"hdr"`
+	DvProfile       int64   `json:"dvProfile"`
+	Channels        int64   `json:"channels"`
+	ChannelLayout   string  `json:"channelLayout"`
+	Atmos           int64   `json:"atmos"`
+	TextBased       int64   `json:"textBased"`
 }

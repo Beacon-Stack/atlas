@@ -26,6 +26,7 @@ import (
 	v1 "github.com/beacon-stack/atlas/internal/api/v1"
 	"github.com/beacon-stack/atlas/internal/api/ws"
 	"github.com/beacon-stack/atlas/internal/config"
+	"github.com/beacon-stack/atlas/internal/core/mediaprobe"
 	"github.com/beacon-stack/atlas/internal/core/scan"
 	"github.com/beacon-stack/atlas/internal/core/sources"
 	"github.com/beacon-stack/atlas/internal/db"
@@ -187,6 +188,7 @@ func run() error {
 	// Reads every library folder once the libraries are known, then on a
 	// schedule. It only reads the disk.
 	scanner := scan.New(database.SQL, checker, cfg.Scan.StallTimeout, logger)
+	scanner.SetProber(mediaprobe.New(ffprobePath, time.Minute), cfg.Scan.ProbeWorkers)
 	scanCtx, stopScan := context.WithCancel(context.Background())
 	scanDone := make(chan struct{})
 	go func() {

@@ -64,6 +64,7 @@ func TestLoadFromEnv_Critical(t *testing.T) {
 	t.Setenv("ATLAS_MEDIA_FFPROBE_PATH", "/opt/ffprobe")
 	t.Setenv("ATLAS_SCAN_INTERVAL", "6h")
 	t.Setenv("ATLAS_SCAN_STALL_TIMEOUT", "45s")
+	t.Setenv("ATLAS_SCAN_PROBE_WORKERS", "4")
 	t.Setenv("ATLAS_PULSE_URL", "http://pulse:9696")
 	t.Setenv("ATLAS_PULSE_API_KEY", "pulse-key")
 
@@ -90,6 +91,7 @@ func TestLoadFromEnv_Critical(t *testing.T) {
 		{"ATLAS_MEDIA_FFPROBE_PATH", cfg.Media.FFprobePath, "/opt/ffprobe"},
 		{"ATLAS_SCAN_INTERVAL", cfg.Scan.Interval, 6 * time.Hour},
 		{"ATLAS_SCAN_STALL_TIMEOUT", cfg.Scan.StallTimeout, 45 * time.Second},
+		{"ATLAS_SCAN_PROBE_WORKERS", cfg.Scan.ProbeWorkers, 4},
 		{"ATLAS_PULSE_URL", cfg.Pulse.URL, "http://pulse:9696"},
 		{"ATLAS_PULSE_API_KEY", cfg.Pulse.APIKey.Value(), "pulse-key"},
 	}

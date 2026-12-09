@@ -39,9 +39,20 @@ const (
 type Status struct {
 	LibraryID string
 	Running   bool
-	// Found is how many files the running scan has seen so far.
+	// Stage is StageFiles while the folders are walked and StageDetails
+	// while ffprobe reads the videos. Empty when nothing runs.
+	Stage string
+	// Found is how many files the walk has seen so far.
 	Found int
+	// ProbeDone of ProbeTotal videos have been read, in StageDetails.
+	ProbeDone, ProbeTotal int
 }
+
+// Stages of a scan.
+const (
+	StageFiles   = "files"
+	StageDetails = "details"
+)
 
 // Outcome is what one scan of one library did.
 type Outcome struct {
@@ -65,6 +76,10 @@ type Scanner struct {
 	status map[string]Status
 
 	wake chan struct{}
+
+	// prober reads track details; nil leaves that stage out.
+	prober       Prober
+	probeWorkers int
 }
 
 // New builds a scanner. stall is how long the disk may stay silent
@@ -151,6 +166,25 @@ func (s *Scanner) ScanAll(ctx context.Context) {
 				"changed", out.Changed, "missing", out.Missing, "removed", out.Removed)
 		}
 	}
+	// Track details come after every library is listed, so the lists
+	// appear without waiting for ffprobe.
+	if s.prober == nil || !s.prober.Available() {
+		return
+	}
+	for _, lib := range libs {
+		if ctx.Err() != nil {
+			return
+		}
+		ok, failed, err := s.probeLibrary(ctx, lib)
+		switch {
+		case ctx.Err() != nil:
+			return
+		case err != nil:
+			s.logger.Warn("reading track details stopped", "library", lib.Name, "read", ok, "failed", failed, "error", err)
+		case ok+failed > 0:
+			s.logger.Info("track details read", "library", lib.Name, "read", ok, "failed", failed)
+		}
+	}
 }
 
 func (s *Scanner) scanLibrary(ctx context.Context, lib dbgen.Library) (Outcome, error) {
@@ -163,11 +197,11 @@ func (s *Scanner) scanLibrary(ctx context.Context, lib dbgen.Library) (Outcome, 
 		return Outcome{}, fmt.Errorf("not scanned: %w", err)
 	}
 
-	s.setStatus(Status{LibraryID: lib.ID, Running: true})
+	s.setStatus(Status{LibraryID: lib.ID, Running: true, Stage: StageFiles})
 	defer s.setStatus(Status{LibraryID: lib.ID})
 
 	files, err := walk(ctx, root, s.exclude, s.stall, func(n int) {
-		s.setStatus(Status{LibraryID: lib.ID, Running: true, Found: n})
+		s.setStatus(Status{LibraryID: lib.ID, Running: true, Stage: StageFiles, Found: n})
 	})
 	if err != nil {
 		return Outcome{}, err

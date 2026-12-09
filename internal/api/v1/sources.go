@@ -44,6 +44,9 @@ type libraryBody struct {
 	LastScanError string `json:"last_scan_error,omitempty" doc:"Why the last scan recorded nothing, or held something back"`
 	Scanning      bool   `json:"scanning" doc:"A scan of this library is running"`
 	ScanFound     int    `json:"scan_found" doc:"Files the running scan has seen so far"`
+	ScanStage     string `json:"scan_stage,omitempty" enum:"files,details" doc:"files: listing the folder. details: reading each video's tracks"`
+	ProbeDone     int    `json:"probe_done" doc:"Videos read so far in the details stage"`
+	ProbeTotal    int    `json:"probe_total" doc:"Videos the details stage has to read"`
 }
 
 type libraryIDInput struct {
@@ -154,6 +157,7 @@ func RegisterSourcesRoutes(api huma.API, deps SourcesDeps) {
 				FileCount: r.FileCount, VideoCount: r.VideoCount, TotalBytes: r.TotalBytes,
 				LastScanError: r.LastScanError,
 				Scanning:      scanning[r.ID].Running, ScanFound: scanning[r.ID].Found,
+				ScanStage: scanning[r.ID].Stage, ProbeDone: scanning[r.ID].ProbeDone, ProbeTotal: scanning[r.ID].ProbeTotal,
 			}
 			if r.LastScanAt != nil {
 				b.LastScanAt = *r.LastScanAt

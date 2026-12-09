@@ -28,6 +28,9 @@ var sortColumns = map[string]string{
 	"path": "path COLLATE NOCASE",
 	"name": "name COLLATE NOCASE",
 	"size": "size_bytes",
+	// Files without the detail sort as 0.
+	"duration": "duration_ms",
+	"bitrate":  "bitrate",
 }
 
 // MaxLimit caps a page.
@@ -42,10 +45,18 @@ type Filter struct {
 	// Missing: "" for all files, "only" for files a scan did not find,
 	// "hide" to leave those out.
 	Missing string
-	Sort    string // path (default), name, size
-	Desc    bool
-	Cursor  string
-	Limit   int
+	// Resolution, VideoCodec: exact values, as stored ("2160p", "hevc").
+	Resolution string
+	VideoCodec string
+	// HDR: a kind ("dv", "hdr10", "hlg"), "any" for any of them, or
+	// "none" for videos read and found to have none.
+	HDR string
+	// Probe: "failed" for videos ffprobe could not read.
+	Probe  string
+	Sort   string // path (default), name, size, duration, bitrate
+	Desc   bool
+	Cursor string
+	Limit  int
 }
 
 // File is one row of the inventory.
@@ -65,6 +76,61 @@ type File struct {
 	FirstSeenAt  string
 	LastSeenAt   string
 	MissingSince *string
+
+	// What ffprobe found. ProbeState is "" (not read yet), "ok" or
+	// "failed"; the rest is zero unless it is "ok".
+	ProbeState    string
+	ProbeError    string
+	Container     string
+	DurationMs    int64
+	Bitrate       int64
+	ChapterCount  int64
+	VideoCodec    string
+	Width, Height int64
+	Resolution    string
+	HDR           string
+	BitDepth      int64
+	FPS           float64
+	AudioCodec    string
+	AudioProfile  string
+	AudioChannels int64
+	Atmos         bool
+	AudioLangs    []string
+	SubtitleLangs []string
+	AudioCount    int64
+	SubtitleCount int64
+}
+
+// fileColumns is the column list scanFile reads, in order.
+const fileColumns = `id, library_id, path, rel_path, dir, name, ext, class, size_bytes, mtime_ns, inode, nlink,
+	first_seen_at, last_seen_at, missing_since, probe_state, probe_error, container, duration_ms, bitrate,
+	chapter_count, video_codec, width, height, resolution, hdr, bit_depth, fps, audio_codec, audio_profile,
+	audio_channels, atmos, audio_langs, subtitle_langs, audio_count, subtitle_count`
+
+func scanFile(row interface{ Scan(...any) error }) (File, error) {
+	var x File
+	var atmos int64
+	var audioLangs, subtitleLangs string
+	err := row.Scan(&x.ID, &x.LibraryID, &x.Path, &x.RelPath, &x.Dir, &x.Name, &x.Ext, &x.Class, &x.SizeBytes,
+		&x.MtimeNs, &x.Inode, &x.Nlink, &x.FirstSeenAt, &x.LastSeenAt, &x.MissingSince, &x.ProbeState, &x.ProbeError,
+		&x.Container, &x.DurationMs, &x.Bitrate, &x.ChapterCount, &x.VideoCodec, &x.Width, &x.Height, &x.Resolution,
+		&x.HDR, &x.BitDepth, &x.FPS, &x.AudioCodec, &x.AudioProfile, &x.AudioChannels, &atmos, &audioLangs,
+		&subtitleLangs, &x.AudioCount, &x.SubtitleCount)
+	x.Atmos = atmos == 1
+	x.AudioLangs, x.SubtitleLangs = splitList(audioLangs), splitList(subtitleLangs)
+	return x, err
+}
+
+func splitList(s string) []string {
+	if s == "" {
+		return []string{}
+	}
+	return strings.Split(s, ",")
+}
+
+// Get returns one file, or sql.ErrNoRows.
+func Get(ctx context.Context, db *sql.DB, id string) (File, error) {
+	return scanFile(db.QueryRowContext(ctx, "SELECT "+fileColumns+" FROM files WHERE id = ?", id))
 }
 
 // Page is one page of results.
@@ -113,6 +179,27 @@ func List(ctx context.Context, db *sql.DB, f Filter) (Page, error) {
 		where = append(where, `name LIKE ? ESCAPE '\'`)
 		args = append(args, "%"+escapeLike(q)+"%")
 	}
+	if f.Resolution != "" {
+		where = append(where, "resolution = ?")
+		args = append(args, f.Resolution)
+	}
+	if f.VideoCodec != "" {
+		where = append(where, "video_codec = ?")
+		args = append(args, f.VideoCodec)
+	}
+	switch f.HDR {
+	case "":
+	case "any":
+		where = append(where, "hdr <> ''")
+	case "none":
+		where = append(where, "hdr = '' AND probe_state = 'ok' AND video_codec <> ''")
+	default:
+		where = append(where, "hdr = ?")
+		args = append(args, f.HDR)
+	}
+	if f.Probe == "failed" {
+		where = append(where, "probe_state = 'failed'")
+	}
 	switch f.Missing {
 	case "only":
 		where = append(where, "missing_since IS NOT NULL")
@@ -147,7 +234,7 @@ func List(ctx context.Context, db *sql.DB, f Filter) (Page, error) {
 	if f.Desc {
 		dir = "DESC"
 	}
-	query := "SELECT id, library_id, path, rel_path, dir, name, ext, class, size_bytes, mtime_ns, inode, nlink, first_seen_at, last_seen_at, missing_since FROM files"
+	query := "SELECT " + fileColumns + " FROM files"
 	if len(pageWhere) > 0 {
 		query += " WHERE " + strings.Join(pageWhere, " AND ")
 	}
@@ -161,9 +248,8 @@ func List(ctx context.Context, db *sql.DB, f Filter) (Page, error) {
 	}
 	defer rows.Close()
 	for rows.Next() {
-		var x File
-		if err := rows.Scan(&x.ID, &x.LibraryID, &x.Path, &x.RelPath, &x.Dir, &x.Name, &x.Ext, &x.Class, &x.SizeBytes,
-			&x.MtimeNs, &x.Inode, &x.Nlink, &x.FirstSeenAt, &x.LastSeenAt, &x.MissingSince); err != nil {
+		x, err := scanFile(rows)
+		if err != nil {
 			return Page{}, err
 		}
 		page.Files = append(page.Files, x)
@@ -180,6 +266,10 @@ func List(ctx context.Context, db *sql.DB, f Filter) (Page, error) {
 			v = last.Name
 		case "size":
 			v = last.SizeBytes
+		case "duration":
+			v = last.DurationMs
+		case "bitrate":
+			v = last.Bitrate
 		default:
 			v = last.Path
 		}
@@ -208,7 +298,7 @@ func decodeCursor(s string) (cursor, error) {
 	if err := dec.Decode(&c); err != nil {
 		return c, err
 	}
-	// A size comes back as a json.Number; SQLite must compare it as an
+	// A number comes back as a json.Number; SQLite must compare it as an
 	// integer, not as text.
 	if n, ok := c.Value.(json.Number); ok {
 		i, err := n.Int64()

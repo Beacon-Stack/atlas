@@ -88,6 +88,9 @@ type ScanConfig struct {
 	// StallTimeout is how long a folder may stay silent before a scan of
 	// it is abandoned (a network share that went offline). Default: 2m.
 	StallTimeout time.Duration `mapstructure:"stall_timeout"`
+	// ProbeWorkers is how many files ffprobe reads at the same time.
+	// Default: 2. More is faster and loads the disk more.
+	ProbeWorkers int `mapstructure:"probe_workers"`
 }
 
 // PulseConfig holds optional Beacon Pulse integration settings.

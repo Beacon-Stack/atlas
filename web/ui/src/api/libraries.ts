@@ -49,6 +49,10 @@ export interface Library {
   scanning: boolean;
   /** Files the running scan has seen so far. */
   scan_found: number;
+  /** "files": listing the folder. "details": reading each video's tracks. */
+  scan_stage?: "files" | "details";
+  probe_done: number;
+  probe_total: number;
 }
 
 export function useSources() {

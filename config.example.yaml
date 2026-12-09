@@ -35,6 +35,7 @@ media:
 # scan:
 #   interval: 24h        # how often every library is scanned
 #   stall_timeout: 2m    # give up on a folder that stays silent this long
+#   probe_workers: 2     # files read with ffprobe at the same time
 
 # pulse:
 #   url: "http://localhost:9696"
