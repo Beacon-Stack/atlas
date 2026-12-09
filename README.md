@@ -1,0 +1,57 @@
+# Atlas
+
+Library browser and maintenance for the [Beacon](https://beaconstack.io)
+media stack.
+
+Atlas finds Pilot and Prism through Pulse, asks each one which libraries it
+manages, and builds an inventory of every file in them: container, video,
+audio and subtitle tracks, size, and whether another app tracks it. From
+that it will find duplicates, files that need attention, and where the disk
+space goes.
+
+**Status: early.** The app starts, registers with Pulse and shows its
+System page. Scanning and the pages that depend on it are not built yet.
+
+Atlas does not change files. The library is mounted read-only.
+
+## Run it
+
+```sh
+docker compose -f docker/docker-compose.yml up -d
+```
+
+Edit the two host paths in `docker/docker-compose.yml` first. The web UI is
+at `http://<this-host>:8888`.
+
+The media folder must be mounted at the same path Pilot and Prism use
+(usually `/data`), because they report library folders by that path.
+
+## Settings
+
+Every setting is a key in `config.yaml` (see `config.example.yaml`) or an
+environment variable.
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `ATLAS_SERVER_PORT` | `8888` | HTTP port |
+| `ATLAS_MEDIA_ROOTS` | `/data` | Atlas never looks outside these folders |
+| `ATLAS_MEDIA_EXCLUDE` | none | Folders inside the roots to leave alone, such as the download folder |
+| `ATLAS_MEDIA_FFPROBE_PATH` | found on `$PATH` | ffprobe binary |
+| `ATLAS_PULSE_URL` | none (`http://pulse:9696` in the image) | Pulse address |
+| `ATLAS_PULSE_API_KEY` | none | Pulse's API key |
+| `ATLAS_DATABASE_PATH` | `/config/atlas.db` | SQLite file |
+| `ATLAS_AUTH_REQUIRED` | `disabled_for_local` | `enabled` makes everyone log in |
+| `ADVERTISE_HOST` | hostname | The name Pulse reaches Atlas by |
+
+API documentation is served at `/api/docs`.
+
+## Development
+
+```sh
+make web     # build the UI into web/static
+make build   # bin/atlas
+make check   # lint, Go tests, type-check, frontend tests
+cd web/ui && npm run dev   # Vite dev server, proxies /api to :8888
+```
+
+Needs Go 1.25+, Node 22+, and `sqlc` for `make generate`.
