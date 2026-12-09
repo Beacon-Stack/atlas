@@ -9,6 +9,7 @@ import {
   durationLabel,
   hdrLabel,
   languageList,
+  notInLabel,
   videoCodecLabel,
 } from "@/lib/media";
 import StatusPill from "@/components/StatusPill";
@@ -132,9 +133,11 @@ function Details({ file }: { file: MediaFile }) {
 function FileRow({
   file,
   libraryName,
+  sourceName,
 }: {
   file: MediaFile;
   libraryName: string;
+  sourceName?: string;
 }) {
   const folder = file.rel_path.includes("/")
     ? file.rel_path.slice(0, file.rel_path.lastIndexOf("/"))
@@ -165,10 +168,8 @@ function FileRow({
               <StatusPill tone="warn">Not found in the last scan</StatusPill>
             )}
             {file.owner_state === "untracked" && (
-              <span
-                title={`${libraryName ? `The app that owns ${libraryName}` : "The owning app"} has no record of this file.`}
-              >
-                <StatusPill tone="idle">Untracked</StatusPill>
+              <span title="This file is in the library folder, but the app has no record of it.">
+                <StatusPill tone="idle">{notInLabel(sourceName)}</StatusPill>
               </span>
             )}
             {file.link_count > 1 && (
@@ -374,14 +375,14 @@ export default function BrowsePage() {
           </>
         )}
         <select
-          aria-label="Tracked or not"
+          aria-label="In an app or not"
           value={owner}
           onChange={(e) => setOwner(e.target.value)}
           style={control}
         >
-          <option value="">Tracked or not</option>
-          <option value="tracked">Tracked by its app</option>
-          <option value="untracked">Untracked videos</option>
+          <option value="">In an app or not</option>
+          <option value="tracked">In Pilot or Prism</option>
+          <option value="untracked">Not in Pilot or Prism</option>
         </select>
         <select
           aria-label="Sort by"
@@ -486,6 +487,9 @@ export default function BrowsePage() {
                     key={f.id}
                     file={f}
                     libraryName={nameOf(f.library_id)}
+                    sourceName={
+                      libs.find((l) => l.id === f.library_id)?.source_name
+                    }
                   />
                 ))}
               </tbody>

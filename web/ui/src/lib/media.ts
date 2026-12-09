@@ -183,3 +183,9 @@ export function trackedAs(f: {
   }
   return parts.join(" · ");
 }
+
+/** The small tag on a video its library's app has no record of: "Not in Prism". */
+export function notInLabel(sourceName: string | undefined): string {
+  if (!sourceName) return "Not in Pilot or Prism";
+  return `Not in ${sourceName.charAt(0).toUpperCase()}${sourceName.slice(1)}`;
+}

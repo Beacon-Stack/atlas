@@ -6,6 +6,7 @@ import {
   durationLabel,
   languageLabel,
   languageList,
+  notInLabel,
   trackedAs,
   videoCodecLabel,
 } from "./media";
@@ -67,5 +68,11 @@ describe("media labels", () => {
       "Specials · S00E12",
     );
     expect(trackedAs({})).toBe("");
+  });
+
+  it("names the app a video is missing from", () => {
+    expect(notInLabel("prism")).toBe("Not in Prism");
+    expect(notInLabel("Pilot")).toBe("Not in Pilot");
+    expect(notInLabel(undefined)).toBe("Not in Pilot or Prism");
   });
 });
