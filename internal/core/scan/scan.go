@@ -226,6 +226,17 @@ func (s *Scanner) store(ctx context.Context, lib dbgen.Library, files []found) (
 		if seen[k.Path] {
 			continue
 		}
+		// A file the scan no longer records (the rules for what to leave
+		// out changed) has not disappeared. Its row goes at once and it
+		// does not count towards a mass disappearance.
+		if rel, err := filepath.Rel(lib.RootPath, k.Path); err == nil && classify.Skipped(rel) {
+			changes = append(changes, change{kind: 3, id: k.ID})
+			out.Removed++
+			if k.MissingSince == nil {
+				present--
+			}
+			continue
+		}
 		gone = append(gone, k)
 		if k.MissingSince == nil {
 			newlyGone++

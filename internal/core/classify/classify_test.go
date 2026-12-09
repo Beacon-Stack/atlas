@@ -32,7 +32,7 @@ func TestClass(t *testing.T) {
 }
 
 func TestSkipDir(t *testing.T) {
-	for _, name := range []string{".git", "#recycle", "#snapshot", "@eaDir", "$RECYCLE.BIN", "lost+found"} {
+	for _, name := range []string{".git", "#recycle", "#snapshot", "@eaDir", "$RECYCLE.BIN", "lost+found", "BDMV", "CERTIFICATE", "VIDEO_TS", "audio_ts"} {
 		if !SkipDir(name) {
 			t.Errorf("SkipDir(%q) = false; want true", name)
 		}
@@ -40,6 +40,34 @@ func TestSkipDir(t *testing.T) {
 	for _, name := range []string{"Andor (2022)", "Season 01", "_unsorted", "Extras", "@home"} {
 		if SkipDir(name) {
 			t.Errorf("SkipDir(%q) = true; want false", name)
+		}
+	}
+}
+
+func TestSkipped(t *testing.T) {
+	skipped := []string{
+		"Green.Book.2018.COMPLETE.UHD.BLURAY/BDMV/STREAM/00001.m2ts",
+		"Green.Book.2018.COMPLETE.UHD.BLURAY/CERTIFICATE/id.bdmv",
+		"LIVE_AID_DISC_1/VIDEO_TS/VTS_01_1.VOB",
+		"Old Movie (1999)/Old Movie.ISO",
+		"disc.img",
+		"#recycle/old.mkv",
+	}
+	for _, p := range skipped {
+		if !Skipped(p) {
+			t.Errorf("Skipped(%q) = false; want true", p)
+		}
+	}
+	kept := []string{
+		"Green.Book.2018.COMPLETE.UHD.BLURAY/readme.txt",
+		"Movie (2020)/Movie.m2ts",
+		// A file is judged by its folders and extension, not by its name.
+		"Movie (2020)/BDMV.mkv",
+		"Certificate (2011)/Certificate.mkv",
+	}
+	for _, p := range kept {
+		if Skipped(p) {
+			t.Errorf("Skipped(%q) = true; want false", p)
 		}
 	}
 }

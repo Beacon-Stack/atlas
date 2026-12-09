@@ -97,8 +97,17 @@ func isAlnum(b byte) bool {
 	return b >= 'a' && b <= 'z' || b >= '0' && b <= '9'
 }
 
+// discFolders are the folders of a Blu-ray or DVD copied whole. Atlas
+// leaves disc copies out: their hundreds of small stream and playlist
+// files are not titles and would swamp the list.
+var discFolders = map[string]bool{"bdmv": true, "certificate": true, "video_ts": true, "audio_ts": true}
+
+// discImages are whole-disc image files, left out for the same reason.
+var discImages = map[string]bool{".iso": true, ".img": true}
+
 // SkipDir reports whether a folder is left out of a scan altogether:
-// hidden folders and the system folders of NAS boxes and Windows shares.
+// hidden folders, the system folders of NAS boxes and Windows shares, and
+// the folders of a copied disc.
 func SkipDir(name string) bool {
 	if name == "" {
 		return false
@@ -106,9 +115,28 @@ func SkipDir(name string) bool {
 	if name[0] == '.' || name[0] == '#' {
 		return true
 	}
-	switch strings.ToLower(name) {
+	lower := strings.ToLower(name)
+	switch lower {
 	case "@eadir", "$recycle.bin", "lost+found", "system volume information":
 		return true
 	}
-	return false
+	return discFolders[lower]
+}
+
+// SkipFile reports whether a file is left out of a scan by its name.
+func SkipFile(name string) bool {
+	return discImages[Ext(name)]
+}
+
+// Skipped reports whether the file at relPath, its path below the library
+// folder, is one a scan leaves out. The scan uses it to tell a file it
+// stopped recording from a file that disappeared.
+func Skipped(relPath string) bool {
+	parts := strings.Split(filepath.ToSlash(relPath), "/")
+	for _, dir := range parts[:len(parts)-1] {
+		if SkipDir(dir) {
+			return true
+		}
+	}
+	return SkipFile(parts[len(parts)-1])
 }
