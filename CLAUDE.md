@@ -1,0 +1,109 @@
+# Atlas: notes for Claude Code
+
+Atlas is the Beacon stack's library browser and maintenance app. It finds
+Pilot (TV) and Prism (movies) through Pulse, asks each for its libraries,
+and inventories every file in them.
+
+The design and build order are in the workspace plan `plans/atlas.md`
+(one folder up). Done so far: the skeleton, Pulse registration, and the
+list of libraries read from Pilot and Prism. Nothing scans files yet.
+
+## Layout
+
+Standard Beacon Go app layout, copied from Morse:
+
+- `cmd/atlas/main.go`: entry point
+- `internal/api/`: Chi + Huma v2 router, `middleware/` (auth), `v1/` handlers, `ws/` hub
+- `internal/config/`: Viper config (`ATLAS_*` env vars)
+- `internal/db/`: SQLite open, goose migrations (`migrations/`), sqlc queries (`queries/sqlite/`)
+- `internal/pulse/`: Pulse registration (background `Manager`)
+- `internal/events/`: in-process event bus
+- `internal/core/sources/`: finds Pilot and Prism through Pulse, reads their libraries, checks each folder
+- `internal/core/pathguard/`: is a path inside a set of folders
+- `web/ui/`: React 19 + Vite + Tailwind v4 source; `web/static/` is the build output (not committed)
+
+The app name is the constant in `internal/version/version.go`. Port: 8888.
+
+## Working here
+
+- Work on a branch and merge through a pull request. Never commit to `main`.
+- `gh` commands target `Beacon-Stack/atlas`.
+- `make check` before pushing: lint, Go tests, type-check and frontend tests.
+- The parent folder may hold a `go.work` that does not list this module:
+  run Go with `GOWORK=off` there.
+- SQL lives in `internal/db/migrations/` and `internal/db/queries/sqlite/`;
+  run `make generate` after changing either and commit
+  `internal/db/generated/` with it. Never edit the generated code.
+- IDs are UUID strings; timestamps are RFC3339 UTC strings.
+- Comments say what the code does and why, not how it got that way;
+  history belongs in the commit message.
+- `web/ui/src/shared/` is a copy of the `web-shared` repo. Change it
+  there, not here.
+- huma ignores embedded structs, in inputs and in answers: repeat the fields.
+
+## Regression guard: API authentication
+
+The auth middleware is ported from Pilot, where `Sec-Fetch-Site:
+same-origin` was once treated as a credential and leaked the API key.
+**Run `make test` before touching:**
+
+- `internal/api/middleware/auth.go`, `trust.go`, `localaddr.go`
+- `internal/api/router.go`: every `/api` route goes on `protected` (or the
+  huma API mounted on it), never on `r`. The only unauthenticated routes are
+  `/health`, `/api/v1/auth/{status,login,logout}` and the static SPA.
+- `internal/api/ws/hub.go`: has no auth of its own; relies on the router.
+- `web/ui/src/lib/auth.ts`
+
+Suite: `internal/api/router_auth_test.go` (drives the real router) and the
+tests in `internal/api/middleware/`. When you add a protected surface
+(endpoint, hook, stream), add it to `protectedEndpoints` in
+`router_auth_test.go`. If a test fails, fix the code, not the test.
+
+## Regression guard: config from environment
+
+Viper's `AutomaticEnv` silently ignores an env var whose key has neither a
+`SetDefault` nor a `BindEnv` in `internal/config/load.go`. When you add a
+setting, add it to `Load` **and** to `TestLoadFromEnv_Critical`.
+
+## Regression guard: Atlas does not change files
+
+Until file actions ship (plan phase 5), nothing in Atlas writes to,
+renames or removes anything under the media folders, and the library is
+mounted read-only. Do not add a write, even a temp file to test
+writability.
+
+When actions do ship, a file Pilot or Prism tracks is changed only by
+asking that app; Atlas acts directly only on files no app tracks, and
+never on anything under `media.exclude`.
+
+## Regression guard: what Atlas knows is not dropped on a bad answer
+
+A sync in `internal/core/sources` never deletes a library. An unmounted
+share and a briefly stopped app both look like "everything is gone", and a
+library can lose its owner for reasons unrelated to its files.
+
+- A source that does not answer keeps its libraries, unmarked.
+- A library no app claims (its owner stopped listing it, or left Pulse) is
+  marked `owner_missing_since` and shown as needing attention. Only a
+  person removes it (`Remove`) or keeps it (`Keep`), and neither is allowed
+  while the library still has an owner.
+- An empty library folder is "maybe not mounted", never ready.
+
+**Run `make test` before touching `internal/core/sources/`**:
+`TestSync_SourceThatDoesNotAnswerKeepsItsLibraries`,
+`TestSync_LibraryWithoutAnOwnerIsMarkedNotRemoved`, `TestChecker`.
+
+## Database access
+
+SQLite runs on one connection (`internal/db/db.go`). Inside a transaction,
+use only the transaction's queries (`q.WithTx`); a call on the plain handle
+waits forever for the connection the transaction holds. Do disk and HTTP
+work before the transaction begins.
+
+## Contracts with other services
+
+- **Pulse registration** (`internal/pulse/integration.go`): service type
+  `library-manager`, capability `library_inventory`, and no `content:*`
+  capability. Pulse assigns indexers to any service that declares one, and
+  Hail takes such a service for Pilot or Prism.
+  `TestNew_RegistersAsLibraryManager` pins the payload.

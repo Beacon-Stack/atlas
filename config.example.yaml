@@ -1,0 +1,38 @@
+# Atlas configuration. Every key can also be set with an environment
+# variable: ATLAS_<SECTION>_<KEY>, e.g. ATLAS_SERVER_PORT=8888.
+
+server:
+  host: "0.0.0.0"
+  port: 8888
+  # Reverse proxies in front of Atlas (IPs or CIDRs). A request from one of
+  # them must carry X-Forwarded-For; otherwise the client counts as remote.
+  # trusted_proxies: ["172.18.0.0/16"]
+  # Extra host names under which browsers on your network may open Atlas
+  # without logging in. IPs, localhost and .local/.lan names always work.
+  # allowed_hosts: ["atlas.home.example.com"]
+
+database:
+  # path: /config/atlas.db  # SQLite file; defaults to /config or ~/.config/atlas
+
+log:
+  level: info   # debug, info, warn, error
+  format: json  # json or text
+
+# auth:
+#   api_key: "..."                 # generated and saved here on first run
+#   required: disabled_for_local   # or "enabled": everyone logs in
+#   username: ""                   # set the login in Settings → Security
+
+media:
+  # Outer bound: Atlas never looks outside these folders. Use the same
+  # paths Pilot and Prism use for your library.
+  roots: ["/data"]
+  # Folders inside the roots that Atlas never scans or touches, such as
+  # the folder your torrent client downloads to.
+  # exclude: ["/data/torrents"]
+  # ffprobe_path: ""  # empty searches $PATH; ffprobe reads each file's streams
+
+# pulse:
+#   url: "http://localhost:9696"
+#   api_key: "pulse-api-key"
+#   api_key_file: /run/secrets/pulse_api_key  # alternative to api_key
