@@ -8,6 +8,7 @@ import { ErrorBoundary } from "@/components/ErrorBoundary";
 import Shell from "@/layouts/Shell";
 import ComingSoonPage from "@/pages/ComingSoonPage";
 import BrowsePage from "@/pages/browse/BrowsePage";
+import DuplicatesPage from "@/pages/duplicates/DuplicatesPage";
 import FileDetailPage from "@/pages/browse/FileDetailPage";
 import LibrariesPage from "@/pages/libraries/LibrariesPage";
 import LoginPage from "@/pages/login/LoginPage";
@@ -31,16 +32,7 @@ export default function App() {
                 <Route index element={<LibrariesPage />} />
                 <Route path="browse" element={<BrowsePage />} />
                 <Route path="browse/:id" element={<FileDetailPage />} />
-                <Route
-                  path="duplicates"
-                  element={
-                    <ComingSoonPage
-                      title="Duplicates"
-                      description="Files you have more than once."
-                      detail="This page will group copies of the same title, identical files and re-packaged copies of the same video, and show how much space each group could free."
-                    />
-                  }
-                />
+                <Route path="duplicates" element={<DuplicatesPage />} />
                 <Route
                   path="findings"
                   element={

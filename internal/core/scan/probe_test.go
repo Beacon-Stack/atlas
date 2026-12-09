@@ -183,3 +183,25 @@ func TestProbe_ShareGoingOfflineRecordsNoFailures(t *testing.T) {
 		t.Errorf("the rest of the library: probe state %q; want ok", s)
 	}
 }
+
+func TestFingerprint_TakenOnceAndAgainWhenTheFileChanges(t *testing.T) {
+	e := newEnv(t, 2)
+	// A copy of Movie 00's bytes elsewhere in the library.
+	if err := os.WriteFile(filepath.Join(e.lib, "copy.mkv"), []byte("video"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	e.scan()
+	rows := e.rows()
+	a, b, c := rows["Movie 00 (2020)/Movie 00.mkv"], rows["Movie 01 (2020)/Movie 01.mkv"], rows["copy.mkv"]
+	if a.SampleHash == "" || a.SampleHash != c.SampleHash || a.SampleHash != b.SampleHash {
+		// The env writes the same content into every movie.
+		t.Fatalf("hashes = %q %q %q; want one shared, non-empty hash", a.SampleHash, b.SampleHash, c.SampleHash)
+	}
+	if err := os.WriteFile(filepath.Join(e.lib, "copy.mkv"), []byte("other bytes"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	e.scan()
+	if got := e.rows()["copy.mkv"].SampleHash; got == "" || got == a.SampleHash {
+		t.Errorf("after the file changed its hash is %q; want a new one", got)
+	}
+}

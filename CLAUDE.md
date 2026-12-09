@@ -8,7 +8,8 @@ The design and build order are in the workspace plan `plans/atlas.md`
 (one folder up). Done so far: the skeleton, Pulse registration, the list
 of libraries read from Pilot and Prism, the file scan, track details
 read with ffprobe, matching of files to Pilot/Prism records, and the
-Browse and file detail pages. No duplicates, findings or actions yet.
+Browse and file detail pages, and a duplicates report (same title,
+identical files). No re-packaged-copy detection, findings or actions yet.
 
 ## Layout
 
@@ -25,6 +26,9 @@ Standard Beacon Go app layout, copied from Morse:
 - `internal/core/scan/`: walks each library and keeps the `files` table in step with the disk
 - `internal/core/mediaprobe/`: runs ffprobe and turns its JSON into tracks and a summary
 - `internal/core/ownership/`: reads the file lists of Pilot and Prism and labels each video tracked or untracked
+- `internal/core/nameparse/`: title, year, episode, cut and part from a file name; the key that groups files of one title
+- `internal/core/fingerprint/`: the sampled hash of a file (size plus three 1 MiB samples)
+- `internal/core/duplicates/`: title keys, duplicate groups, the suggested keeper
 - `internal/core/classify/`: file class from its name (video, sample, subtitle, ...) and folders a scan skips
 - `internal/core/browse/`: the one hand-built SQL query, for the filtered and paged file list
 - `web/ui/`: React 19 + Vite + Tailwind v4 source; `web/static/` is the build output (not committed)
@@ -146,6 +150,23 @@ Matching is by exact path, which works because every app mounts the media
 at the same path. The fetch uses the apps' per-title endpoints (one
 request per movie, several per series); a bulk endpoint in Pilot and Prism
 is planned.
+
+## Duplicates: what must not be reported
+
+A false duplicate invites deleting something that is not a copy. In
+`internal/core/duplicates` and `nameparse`:
+
+- Several names of one file (hardlinks) are one member, never a group.
+- The parts of a split film (CD1, CD2), different cuts, remakes with
+  another year, samples, and files the last scan did not find are not
+  grouped (`TestList_SameTitle`, `TestKey`).
+- A movie without a year, or anything without a title, gets no key.
+- "Identical" means same size and same sampled hash. It is not proof;
+  the whole files must be compared before one is ever deleted.
+- The keeper is the tracked copy when there is one, whatever its quality:
+  removing it would make its app fetch the title again.
+
+Add a real file name to `nameparse_test.go` when one is parsed wrongly.
 
 ffprobe's output differs between versions. `mediaprobe` is tested against
 output recorded from real files (`testdata/`, ffprobe 6.1); add a

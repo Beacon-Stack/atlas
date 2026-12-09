@@ -111,6 +111,16 @@ type File struct {
 	Season       *int64
 	Episode      *int64
 	EpisodeTitle string
+
+	// What the file's own name says, and the key that groups files of
+	// the same title (see nameparse.Key). SampleHash is the sampled
+	// fingerprint, empty until taken.
+	TitleKey    string
+	ParsedTitle string
+	ParsedYear  int64
+	Edition     string
+	Part        int64
+	SampleHash  string
 }
 
 // fileColumns is the column list scanFile reads, in order.
@@ -118,7 +128,15 @@ const fileColumns = `id, library_id, path, rel_path, dir, name, ext, class, size
 	first_seen_at, last_seen_at, missing_since, probe_state, probe_error, container, duration_ms, bitrate,
 	chapter_count, video_codec, width, height, resolution, hdr, bit_depth, fps, audio_codec, audio_profile,
 	audio_channels, atmos, audio_langs, subtitle_langs, audio_count, subtitle_count,
-	owner_state, owner_title, owner_year, season, episode, episode_title`
+	owner_state, owner_title, owner_year, season, episode, episode_title,
+	title_key, parsed_title, parsed_year, edition, part, sample_hash`
+
+// Columns is the column list ScanRow reads, for other packages that
+// select whole files.
+const Columns = fileColumns
+
+// ScanRow reads one row selected with Columns.
+func ScanRow(row interface{ Scan(...any) error }) (File, error) { return scanFile(row) }
 
 func scanFile(row interface{ Scan(...any) error }) (File, error) {
 	var x File
@@ -129,7 +147,8 @@ func scanFile(row interface{ Scan(...any) error }) (File, error) {
 		&x.Container, &x.DurationMs, &x.Bitrate, &x.ChapterCount, &x.VideoCodec, &x.Width, &x.Height, &x.Resolution,
 		&x.HDR, &x.BitDepth, &x.FPS, &x.AudioCodec, &x.AudioProfile, &x.AudioChannels, &atmos, &audioLangs,
 		&subtitleLangs, &x.AudioCount, &x.SubtitleCount,
-		&x.OwnerState, &x.OwnerTitle, &x.OwnerYear, &x.Season, &x.Episode, &x.EpisodeTitle)
+		&x.OwnerState, &x.OwnerTitle, &x.OwnerYear, &x.Season, &x.Episode, &x.EpisodeTitle,
+		&x.TitleKey, &x.ParsedTitle, &x.ParsedYear, &x.Edition, &x.Part, &x.SampleHash)
 	x.Atmos = atmos == 1
 	x.AudioLangs, x.SubtitleLangs = splitList(audioLangs), splitList(subtitleLangs)
 	return x, err

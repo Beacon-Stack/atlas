@@ -56,7 +56,7 @@ export interface Library {
   /** Files the running scan has seen so far. */
   scan_found: number;
   /** "files": listing the folder. "details": reading each video's tracks. */
-  scan_stage?: "files" | "details";
+  scan_stage?: "files" | "details" | "fingerprints";
   probe_done: number;
   probe_total: number;
   /** Files the owning app has a record for. */
