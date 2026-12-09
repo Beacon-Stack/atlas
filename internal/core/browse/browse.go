@@ -40,7 +40,8 @@ const MaxLimit = 500
 type Filter struct {
 	LibraryID string
 	Class     string
-	// Query matches anywhere in the file name, ignoring case.
+	// Query matches anywhere in the file name or in the title the owning
+	// app knows the file by, ignoring case.
 	Query string
 	// Missing: "" for all files, "only" for files a scan did not find,
 	// "hide" to leave those out.
@@ -51,6 +52,8 @@ type Filter struct {
 	// HDR: a kind ("dv", "hdr10", "hlg"), "any" for any of them, or
 	// "none" for videos read and found to have none.
 	HDR string
+	// Owner: "tracked" or "untracked", as the owning app sees the file.
+	Owner string
 	// Probe: "failed" for videos ffprobe could not read.
 	Probe  string
 	Sort   string // path (default), name, size, duration, bitrate
@@ -99,13 +102,23 @@ type File struct {
 	SubtitleLangs []string
 	AudioCount    int64
 	SubtitleCount int64
+
+	// What the owning app says. OwnerState is "" (not compared, or not a
+	// video), "tracked" or "untracked"; the rest is set when tracked.
+	OwnerState   string
+	OwnerTitle   string
+	OwnerYear    int64
+	Season       *int64
+	Episode      *int64
+	EpisodeTitle string
 }
 
 // fileColumns is the column list scanFile reads, in order.
 const fileColumns = `id, library_id, path, rel_path, dir, name, ext, class, size_bytes, mtime_ns, inode, nlink,
 	first_seen_at, last_seen_at, missing_since, probe_state, probe_error, container, duration_ms, bitrate,
 	chapter_count, video_codec, width, height, resolution, hdr, bit_depth, fps, audio_codec, audio_profile,
-	audio_channels, atmos, audio_langs, subtitle_langs, audio_count, subtitle_count`
+	audio_channels, atmos, audio_langs, subtitle_langs, audio_count, subtitle_count,
+	owner_state, owner_title, owner_year, season, episode, episode_title`
 
 func scanFile(row interface{ Scan(...any) error }) (File, error) {
 	var x File
@@ -115,7 +128,8 @@ func scanFile(row interface{ Scan(...any) error }) (File, error) {
 		&x.MtimeNs, &x.Inode, &x.Nlink, &x.FirstSeenAt, &x.LastSeenAt, &x.MissingSince, &x.ProbeState, &x.ProbeError,
 		&x.Container, &x.DurationMs, &x.Bitrate, &x.ChapterCount, &x.VideoCodec, &x.Width, &x.Height, &x.Resolution,
 		&x.HDR, &x.BitDepth, &x.FPS, &x.AudioCodec, &x.AudioProfile, &x.AudioChannels, &atmos, &audioLangs,
-		&subtitleLangs, &x.AudioCount, &x.SubtitleCount)
+		&subtitleLangs, &x.AudioCount, &x.SubtitleCount,
+		&x.OwnerState, &x.OwnerTitle, &x.OwnerYear, &x.Season, &x.Episode, &x.EpisodeTitle)
 	x.Atmos = atmos == 1
 	x.AudioLangs, x.SubtitleLangs = splitList(audioLangs), splitList(subtitleLangs)
 	return x, err
@@ -176,8 +190,8 @@ func List(ctx context.Context, db *sql.DB, f Filter) (Page, error) {
 		args = append(args, f.Class)
 	}
 	if q := strings.TrimSpace(f.Query); q != "" {
-		where = append(where, `name LIKE ? ESCAPE '\'`)
-		args = append(args, "%"+escapeLike(q)+"%")
+		where = append(where, `(name LIKE ? ESCAPE '\' OR owner_title LIKE ? ESCAPE '\')`)
+		args = append(args, "%"+escapeLike(q)+"%", "%"+escapeLike(q)+"%")
 	}
 	if f.Resolution != "" {
 		where = append(where, "resolution = ?")
@@ -196,6 +210,10 @@ func List(ctx context.Context, db *sql.DB, f Filter) (Page, error) {
 	default:
 		where = append(where, "hdr = ?")
 		args = append(args, f.HDR)
+	}
+	if f.Owner == "tracked" || f.Owner == "untracked" {
+		where = append(where, "owner_state = ?")
+		args = append(args, f.Owner)
 	}
 	if f.Probe == "failed" {
 		where = append(where, "probe_state = 'failed'")

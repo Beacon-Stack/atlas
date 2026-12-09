@@ -5,6 +5,7 @@ import { ConfirmProvider } from "@beacon-shared/ConfirmDialog";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import LibrariesPage, {
   contentsText,
+  ownershipText,
   emptyReason,
   libraryStateSummary,
   ownerProblemText,
@@ -37,6 +38,8 @@ const movies: Library = {
   scan_found: 0,
   probe_done: 0,
   probe_total: 0,
+  tracked_count: 0,
+  untracked_count: 0,
 };
 
 function renderWith(sources: SourcesAnswer, libraries: Library[]) {
@@ -271,5 +274,36 @@ describe("contentsText", () => {
       last_scan_at: new Date().toISOString(),
     });
     expect(scanned).toBe("257 videos · 1,353 files · 2 TB · scanned just now");
+  });
+});
+
+describe("ownershipText", () => {
+  it("compares the videos with what the app tracks", () => {
+    expect(ownershipText(movies)).toBe("");
+    const at = "2026-01-01T00:00:00Z";
+    expect(
+      ownershipText({
+        ...movies,
+        ownership_at: at,
+        tracked_count: 33,
+        untracked_count: 166,
+      }),
+    ).toBe(`${movies.source_name} tracks 33 files; 166 videos are untracked.`);
+    expect(
+      ownershipText({
+        ...movies,
+        ownership_at: at,
+        tracked_count: 1,
+        untracked_count: 1,
+      }),
+    ).toBe(`${movies.source_name} tracks 1 file; 1 video is untracked.`);
+    expect(
+      ownershipText({
+        ...movies,
+        ownership_at: at,
+        tracked_count: 338,
+        untracked_count: 0,
+      }),
+    ).toBe(`${movies.source_name} tracks all 338 videos.`);
   });
 });

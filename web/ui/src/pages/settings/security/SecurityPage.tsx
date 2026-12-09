@@ -36,23 +36,51 @@ function ApiKeyCard() {
       <p id="sec-apikey" style={sectionHeader}>
         API key
       </p>
-      <p style={{ margin: "0 0 12px", fontSize: 13, lineHeight: 1.5, color: "var(--color-text-secondary)" }}>
-        Scripts and other apps send this as the <code>X-Api-Key</code> header. Pilot and Prism get it from
-        Pulse automatically, so you only need it for your own tools.
+      <p
+        style={{
+          margin: "0 0 12px",
+          fontSize: 13,
+          lineHeight: 1.5,
+          color: "var(--color-text-secondary)",
+        }}
+      >
+        Scripts and other apps send this as the <code>X-Api-Key</code> header.
+        Pilot and Prism get it from Pulse automatically, so you only need it for
+        your own tools.
       </p>
       {!shown && (
         <button type="button" style={button} onClick={() => setShown(true)}>
           Show API key
         </button>
       )}
-      {shown && isFetching && <p style={{ margin: 0, fontSize: 13, color: "var(--color-text-secondary)" }}>Loading…</p>}
+      {shown && isFetching && (
+        <p
+          style={{
+            margin: 0,
+            fontSize: 13,
+            color: "var(--color-text-secondary)",
+          }}
+        >
+          Loading…
+        </p>
+      )}
       {shown && error && (
-        <p role="alert" style={{ margin: 0, fontSize: 13, color: "var(--color-danger)" }}>
+        <p
+          role="alert"
+          style={{ margin: 0, fontSize: 13, color: "var(--color-danger)" }}
+        >
           Could not load the API key: {error.message}
         </p>
       )}
       {shown && data && (
-        <div style={{ display: "flex", flexWrap: "wrap", gap: 8, alignItems: "center" }}>
+        <div
+          style={{
+            display: "flex",
+            flexWrap: "wrap",
+            gap: 8,
+            alignItems: "center",
+          }}
+        >
           <code
             style={{
               flex: "1 1 280px",
@@ -82,7 +110,10 @@ function ApiKeyCard() {
 export default function SecurityPage() {
   return (
     <div style={{ padding: 24, maxWidth: 900 }}>
-      <PageHeader title="Security" description="Who can open Atlas, and the key other apps use to reach it." />
+      <PageHeader
+        title="Security"
+        description="Who can open Atlas, and the key other apps use to reach it."
+      />
       <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
         <SecuritySection />
         <ApiKeyCard />

@@ -7,8 +7,8 @@ and inventories every file in them.
 The design and build order are in the workspace plan `plans/atlas.md`
 (one folder up). Done so far: the skeleton, Pulse registration, the list
 of libraries read from Pilot and Prism, the file scan, track details
-read with ffprobe, and the Browse and file detail pages. Files are not
-matched to Pilot/Prism records yet.
+read with ffprobe, matching of files to Pilot/Prism records, and the
+Browse and file detail pages. No duplicates, findings or actions yet.
 
 ## Layout
 
@@ -24,6 +24,7 @@ Standard Beacon Go app layout, copied from Morse:
 - `internal/core/pathguard/`: is a path inside a set of folders
 - `internal/core/scan/`: walks each library and keeps the `files` table in step with the disk
 - `internal/core/mediaprobe/`: runs ffprobe and turns its JSON into tracks and a summary
+- `internal/core/ownership/`: reads the file lists of Pilot and Prism and labels each video tracked or untracked
 - `internal/core/classify/`: file class from its name (video, sample, subtitle, ...) and folders a scan skips
 - `internal/core/browse/`: the one hand-built SQL query, for the filtered and paged file list
 - `web/ui/`: React 19 + Vite + Tailwind v4 source; `web/static/` is the build output (not committed)
@@ -127,6 +128,24 @@ like a library whose files were all deleted. In `internal/core/scan`:
 `TestScan_MissingIsTwoSteps`, `TestScan_MassDisappearanceMarksNothing`,
 `TestScan_UnreachableOrEmptyLibraryMarksNothing`,
 `TestScan_FolderInsideTheExcludeListIsNeverRead`.
+
+## Regression guard: "the app did not answer" is not "the app tracks nothing"
+
+`internal/core/ownership` labels a video `untracked` when its owning app
+has no record with that exact path. Later phases let Atlas act directly
+on untracked files, so a wrong `untracked` is dangerous.
+
+- A file list is all or nothing: one failed request fails the fetch
+  (`TestClient_AnyFailureFailsTheWholeList`).
+- A source whose list was not read keeps its previous list and its files
+  keep their state (`TestSync_FailedFetchKeepsThePreviousState`,
+  `TestSync_PulseDownOrAppUnregisteredKeepsThePreviousState`).
+- The list and the labels change in one transaction.
+
+Matching is by exact path, which works because every app mounts the media
+at the same path. The fetch uses the apps' per-title endpoints (one
+request per movie, several per series); a bulk endpoint in Pilot and Prism
+is planned.
 
 ffprobe's output differs between versions. `mediaprobe` is tested against
 output recorded from real files (`testdata/`, ffprobe 6.1); add a

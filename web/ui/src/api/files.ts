@@ -48,6 +48,14 @@ export interface MediaFile {
   subtitle_languages: string[];
   audio_count: number;
   subtitle_count: number;
+
+  /** "tracked": the owning app has a record for this path. "": not compared, or not a video. */
+  owner_state: "" | "tracked" | "untracked";
+  owner_title?: string;
+  owner_year?: number;
+  season?: number;
+  episode?: number;
+  episode_title?: string;
 }
 
 /** One track of a file. Mirrors streamBody in internal/api/v1/files.go. */
@@ -107,6 +115,8 @@ export interface FileFilters {
   videoCodec: string;
   /** "", "any", "none" or an HDR kind. */
   hdr: string;
+  /** "", "tracked" or "untracked". */
+  owner: string;
   sort: "path" | "name" | "size" | "duration" | "bitrate";
   order: "asc" | "desc";
 }
@@ -119,6 +129,7 @@ export function filesPath(f: FileFilters, cursor?: string): string {
   if (f.resolution) p.set("resolution", f.resolution);
   if (f.videoCodec) p.set("video_codec", f.videoCodec);
   if (f.hdr) p.set("hdr", f.hdr);
+  if (f.owner) p.set("owner", f.owner);
   p.set("sort", f.sort);
   p.set("order", f.order);
   p.set("limit", "100");

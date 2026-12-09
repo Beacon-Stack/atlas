@@ -10,6 +10,12 @@ export interface Source {
   status: string;
   last_synced_at?: string;
   sync_error?: string;
+  records_synced_at?: string;
+  records_error?: string;
+  /** Files the app tracks. */
+  record_count: number;
+  /** Of those, files Atlas did not find on disk. */
+  records_without_file: number;
 }
 
 export interface SourcesAnswer {
@@ -53,6 +59,13 @@ export interface Library {
   scan_stage?: "files" | "details";
   probe_done: number;
   probe_total: number;
+  /** Files the owning app has a record for. */
+  tracked_count: number;
+  /** Videos it has no record for. */
+  untracked_count: number;
+  ownership_at?: string;
+  /** Why the last comparison with the app could not be made. */
+  ownership_error?: string;
 }
 
 export function useSources() {

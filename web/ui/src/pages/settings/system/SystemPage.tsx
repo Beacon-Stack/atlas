@@ -2,7 +2,11 @@ import type { ReactNode } from "react";
 import PageHeader from "@beacon-shared/PageHeader";
 import { card, sectionHeader } from "@/lib/styles";
 import StatusPill, { type Tone } from "@/components/StatusPill";
-import { useSystemStatus, type MediaRoot, type PulseStatus } from "@/api/system";
+import {
+  useSystemStatus,
+  type MediaRoot,
+  type PulseStatus,
+} from "@/api/system";
 
 function Row({ label, children }: { label: string; children: ReactNode }) {
   return (
@@ -17,16 +21,33 @@ function Row({ label, children }: { label: string; children: ReactNode }) {
         fontSize: 13,
       }}
     >
-      <span style={{ flex: "0 0 150px", color: "var(--color-text-secondary)" }}>{label}</span>
-      <span style={{ flex: "1 1 240px", minWidth: 0, color: "var(--color-text-primary)", overflowWrap: "anywhere" }}>
+      <span style={{ flex: "0 0 150px", color: "var(--color-text-secondary)" }}>
+        {label}
+      </span>
+      <span
+        style={{
+          flex: "1 1 240px",
+          minWidth: 0,
+          color: "var(--color-text-primary)",
+          overflowWrap: "anywhere",
+        }}
+      >
         {children}
       </span>
     </div>
   );
 }
 
-const mono = { fontFamily: "var(--font-mono, monospace)", fontSize: 12 } as const;
-const hint = { margin: "6px 0 0", fontSize: 12, lineHeight: 1.5, color: "var(--color-text-muted)" } as const;
+const mono = {
+  fontFamily: "var(--font-mono, monospace)",
+  fontSize: 12,
+} as const;
+const hint = {
+  margin: "6px 0 0",
+  fontSize: 12,
+  lineHeight: 1.5,
+  color: "var(--color-text-muted)",
+} as const;
 
 export function formatUptime(seconds: number): string {
   const s = Math.max(0, Math.floor(seconds));
@@ -39,7 +60,11 @@ export function formatUptime(seconds: number): string {
   return `${s}s`;
 }
 
-export function pulseSummary(p: PulseStatus): { tone: Tone; label: string; detail: string } {
+export function pulseSummary(p: PulseStatus): {
+  tone: Tone;
+  label: string;
+  detail: string;
+} {
   switch (p.state) {
     case "connected":
       return {
@@ -51,13 +76,15 @@ export function pulseSummary(p: PulseStatus): { tone: Tone; label: string; detai
       return {
         tone: "warn",
         label: "Connecting",
-        detail: "Registering with Pulse. This retries for about two minutes if Pulse is not up yet.",
+        detail:
+          "Registering with Pulse. This retries for about two minutes if Pulse is not up yet.",
       };
     case "failed":
       return {
         tone: "bad",
         label: "Not connected",
-        detail: "Pulse could not be reached, so other apps cannot find Atlas. Check the Pulse address and API key, then restart Atlas.",
+        detail:
+          "Pulse could not be reached, so other apps cannot find Atlas. Check the Pulse address and API key, then restart Atlas.",
       };
     default:
       return {
@@ -81,11 +108,21 @@ export default function SystemPage() {
 
   return (
     <div style={{ padding: 24, maxWidth: 900 }}>
-      <PageHeader title="System" description="What Atlas is running and what it is connected to." />
+      <PageHeader
+        title="System"
+        description="What Atlas is running and what it is connected to."
+      />
 
-      {isLoading && <p style={{ fontSize: 13, color: "var(--color-text-secondary)" }}>Loading…</p>}
+      {isLoading && (
+        <p style={{ fontSize: 13, color: "var(--color-text-secondary)" }}>
+          Loading…
+        </p>
+      )}
       {error && (
-        <div role="alert" style={{ ...card, color: "var(--color-danger)", fontSize: 13 }}>
+        <div
+          role="alert"
+          style={{ ...card, color: "var(--color-danger)", fontSize: 13 }}
+        >
           Could not load system status: {error.message}
         </div>
       )}
@@ -100,9 +137,23 @@ export default function SystemPage() {
               const s = pulseSummary(data.pulse);
               return (
                 <>
-                  <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: 10 }}>
+                  <div
+                    style={{
+                      display: "flex",
+                      flexWrap: "wrap",
+                      alignItems: "center",
+                      gap: 10,
+                    }}
+                  >
                     <StatusPill tone={s.tone}>{s.label}</StatusPill>
-                    <span style={{ fontSize: 13, color: "var(--color-text-secondary)" }}>{s.detail}</span>
+                    <span
+                      style={{
+                        fontSize: 13,
+                        color: "var(--color-text-secondary)",
+                      }}
+                    >
+                      {s.detail}
+                    </span>
                   </div>
                   <div style={{ marginTop: 12 }}>
                     {data.pulse.url && (
@@ -114,14 +165,16 @@ export default function SystemPage() {
                       <Row label="Atlas is reachable at">
                         <span style={mono}>{data.pulse.advertise_url}</span>
                         <p style={hint}>
-                          Other apps call Atlas at this address. If it is wrong, set ADVERTISE_HOST to this
-                          machine's IP or DNS name.
+                          Other apps call Atlas at this address. If it is wrong,
+                          set ADVERTISE_HOST to this machine's IP or DNS name.
                         </p>
                       </Row>
                     )}
                     {data.pulse.error && (
                       <Row label="Error">
-                        <span style={{ ...mono, color: "var(--color-danger)" }}>{data.pulse.error}</span>
+                        <span style={{ ...mono, color: "var(--color-danger)" }}>
+                          {data.pulse.error}
+                        </span>
                       </Row>
                     )}
                   </div>
@@ -135,20 +188,30 @@ export default function SystemPage() {
               Media folders
             </p>
             <p style={{ ...hint, margin: "0 0 4px" }}>
-              Atlas only looks inside these folders. They must be the same paths Pilot and Prism use for your
-              library. Change them with ATLAS_MEDIA_ROOTS.
+              Atlas only looks inside these folders. They must be the same paths
+              Pilot and Prism use for your library. Change them with
+              ATLAS_MEDIA_ROOTS.
             </p>
             {data.media_roots.length === 0 && (
               <Row label="None">
                 <StatusPill tone="bad">No folders set</StatusPill>
-                <p style={hint}>Atlas has nothing to scan until a media folder is set.</p>
+                <p style={hint}>
+                  Atlas has nothing to scan until a media folder is set.
+                </p>
               </Row>
             )}
             {data.media_roots.map((r) => {
               const s = mediaRootSummary(r);
               return (
                 <Row key={r.path} label="Folder">
-                  <span style={{ display: "inline-flex", flexWrap: "wrap", alignItems: "center", gap: 8 }}>
+                  <span
+                    style={{
+                      display: "inline-flex",
+                      flexWrap: "wrap",
+                      alignItems: "center",
+                      gap: 8,
+                    }}
+                  >
                     <StatusPill tone={s.tone}>{s.label}</StatusPill>
                     <span style={mono}>{r.path}</span>
                   </span>
@@ -156,16 +219,26 @@ export default function SystemPage() {
               );
             })}
             <Row label="Stream details">
-              <span style={{ display: "inline-flex", flexWrap: "wrap", alignItems: "center", gap: 8 }}>
+              <span
+                style={{
+                  display: "inline-flex",
+                  flexWrap: "wrap",
+                  alignItems: "center",
+                  gap: 8,
+                }}
+              >
                 <StatusPill tone={data.ffprobe.available ? "ok" : "warn"}>
                   {data.ffprobe.available ? "ffprobe found" : "ffprobe missing"}
                 </StatusPill>
-                {data.ffprobe.available && <span style={mono}>{data.ffprobe.path}</span>}
+                {data.ffprobe.available && (
+                  <span style={mono}>{data.ffprobe.path}</span>
+                )}
               </span>
               {!data.ffprobe.available && (
                 <p style={hint}>
-                  Without ffprobe, Atlas lists files but cannot read their video, audio and subtitle tracks.
-                  Install ffmpeg or set ATLAS_MEDIA_FFPROBE_PATH.
+                  Without ffprobe, Atlas lists files but cannot read their
+                  video, audio and subtitle tracks. Install ffmpeg or set
+                  ATLAS_MEDIA_FFPROBE_PATH.
                 </p>
               )}
             </Row>
@@ -176,7 +249,10 @@ export default function SystemPage() {
               About
             </p>
             <Row label="Version">
-              {data.version} <span style={{ color: "var(--color-text-muted)" }}>(built {data.build_time})</span>
+              {data.version}{" "}
+              <span style={{ color: "var(--color-text-muted)" }}>
+                (built {data.build_time})
+              </span>
             </Row>
             <Row label="Uptime">{formatUptime(data.uptime_seconds)}</Row>
             <Row label="Go">{data.go_version}</Row>
@@ -187,7 +263,9 @@ export default function SystemPage() {
               {data.config_file ? (
                 <span style={mono}>{data.config_file}</span>
               ) : (
-                <span style={{ color: "var(--color-text-muted)" }}>None (defaults and environment variables)</span>
+                <span style={{ color: "var(--color-text-muted)" }}>
+                  None (defaults and environment variables)
+                </span>
               )}
             </Row>
           </section>

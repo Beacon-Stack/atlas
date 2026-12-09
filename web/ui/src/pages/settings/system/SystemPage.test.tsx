@@ -1,7 +1,11 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { render, screen } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import SystemPage, { formatUptime, mediaRootSummary, pulseSummary } from "./SystemPage";
+import SystemPage, {
+  formatUptime,
+  mediaRootSummary,
+  pulseSummary,
+} from "./SystemPage";
 import type { SystemStatus } from "@/api/system";
 
 const base: SystemStatus = {
@@ -15,7 +19,12 @@ const base: SystemStatus = {
   config_file: "",
   media_roots: [{ path: "/data", exists: true, readable: true }],
   ffprobe: { available: true, path: "/usr/bin/ffprobe" },
-  pulse: { state: "connected", url: "http://pulse:9696", service_id: "abc", advertise_url: "http://atlas:8888" },
+  pulse: {
+    state: "connected",
+    url: "http://pulse:9696",
+    service_id: "abc",
+    advertise_url: "http://atlas:8888",
+  },
 };
 
 function renderWith(status: SystemStatus | { status: number }) {
@@ -23,11 +32,15 @@ function renderWith(status: SystemStatus | { status: number }) {
     "fetch",
     vi.fn(async () =>
       "status" in status
-        ? new Response(JSON.stringify({ title: "Server exploded" }), { status: status.status })
+        ? new Response(JSON.stringify({ title: "Server exploded" }), {
+            status: status.status,
+          })
         : new Response(JSON.stringify(status), { status: 200 }),
     ),
   );
-  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false } },
+  });
   render(
     <QueryClientProvider client={client}>
       <SystemPage />
@@ -49,10 +62,18 @@ describe("formatUptime", () => {
 
 describe("pulseSummary", () => {
   it("tells the person what to do in each state", () => {
-    expect(pulseSummary({ state: "connected", url: "http://p" }).tone).toBe("ok");
-    expect(pulseSummary({ state: "connecting", url: "http://p" }).tone).toBe("warn");
-    expect(pulseSummary({ state: "failed", url: "http://p", error: "x" }).tone).toBe("bad");
-    expect(pulseSummary({ state: "disabled", url: "" }).detail).toContain("ATLAS_PULSE_URL");
+    expect(pulseSummary({ state: "connected", url: "http://p" }).tone).toBe(
+      "ok",
+    );
+    expect(pulseSummary({ state: "connecting", url: "http://p" }).tone).toBe(
+      "warn",
+    );
+    expect(
+      pulseSummary({ state: "failed", url: "http://p", error: "x" }).tone,
+    ).toBe("bad");
+    expect(pulseSummary({ state: "disabled", url: "" }).detail).toContain(
+      "ATLAS_PULSE_URL",
+    );
     // URL set but no key: the missing piece is the key, not the URL.
     const noKey = pulseSummary({ state: "disabled", url: "http://p" }).detail;
     expect(noKey).toContain("ATLAS_PULSE_API_KEY");
@@ -62,9 +83,15 @@ describe("pulseSummary", () => {
 
 describe("mediaRootSummary", () => {
   it("flags folders Atlas cannot read", () => {
-    expect(mediaRootSummary({ path: "/a", exists: true, readable: true })).toEqual({ tone: "ok", label: "Readable" });
-    expect(mediaRootSummary({ path: "/a", exists: true, readable: false }).label).toBe("Cannot be read");
-    expect(mediaRootSummary({ path: "/a", exists: false, readable: false }).label).toBe("Not found");
+    expect(
+      mediaRootSummary({ path: "/a", exists: true, readable: true }),
+    ).toEqual({ tone: "ok", label: "Readable" });
+    expect(
+      mediaRootSummary({ path: "/a", exists: true, readable: false }).label,
+    ).toBe("Cannot be read");
+    expect(
+      mediaRootSummary({ path: "/a", exists: false, readable: false }).label,
+    ).toBe("Not found");
   });
 });
 
@@ -76,7 +103,9 @@ describe("SystemPage", () => {
     expect(screen.getByText("/data")).toBeInTheDocument();
     expect(screen.getByText("ffprobe found")).toBeInTheDocument();
     expect(screen.getByText("1h 2m")).toBeInTheDocument();
-    expect(screen.getByText(/None \(defaults and environment variables\)/)).toBeInTheDocument();
+    expect(
+      screen.getByText(/None \(defaults and environment variables\)/),
+    ).toBeInTheDocument();
   });
 
   it("explains a failed Pulse connection and missing ffprobe", async () => {
@@ -84,7 +113,11 @@ describe("SystemPage", () => {
       ...base,
       ffprobe: { available: false, path: "" },
       media_roots: [],
-      pulse: { state: "failed", url: "http://pulse:9696", error: "connection refused" },
+      pulse: {
+        state: "failed",
+        url: "http://pulse:9696",
+        error: "connection refused",
+      },
     });
     expect(await screen.findByText("Not connected")).toBeInTheDocument();
     expect(screen.getByText("connection refused")).toBeInTheDocument();
@@ -94,6 +127,8 @@ describe("SystemPage", () => {
 
   it("shows an error instead of an empty page when the request fails", async () => {
     renderWith({ status: 500 });
-    expect(await screen.findByRole("alert")).toHaveTextContent("Could not load system status");
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "Could not load system status",
+    );
   });
 });

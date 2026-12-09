@@ -46,7 +46,12 @@ const input: React.CSSProperties = {
   maxWidth: 320,
 };
 
-const hint: React.CSSProperties = { fontSize: 12, color: "var(--color-text-muted)", margin: 0, lineHeight: 1.5 };
+const hint: React.CSSProperties = {
+  fontSize: 12,
+  color: "var(--color-text-muted)",
+  margin: 0,
+  lineHeight: 1.5,
+};
 
 /**
  * Browser login settings, modelled on Sonarr's Security section: by
@@ -75,16 +80,25 @@ export default function SecuritySection() {
   }, []);
 
   const dirty =
-    saved !== null && (required !== saved.required || username.trim() !== saved.username || password !== "");
+    saved !== null &&
+    (required !== saved.required ||
+      username.trim() !== saved.username ||
+      password !== "");
 
   async function onSubmit(e: FormEvent) {
     e.preventDefault();
     setSaving(true);
     try {
-      const body: Record<string, string> = { required, username: username.trim() };
+      const body: Record<string, string> = {
+        required,
+        username: username.trim(),
+      };
       if (password) body.password = password;
       if (saved?.password_set) body.current_password = currentPassword;
-      const s = await apiFetch<AuthSettings>("/system/auth", { method: "PUT", body: JSON.stringify(body) });
+      const s = await apiFetch<AuthSettings>("/system/auth", {
+        method: "PUT",
+        body: JSON.stringify(body),
+      });
       setSaved(s);
       setRequired(s.required);
       setUsername(s.username);
@@ -114,7 +128,9 @@ export default function SecuritySection() {
             style={input}
             disabled={saved === null}
           >
-            <option value="disabled_for_local">Disabled for local addresses</option>
+            <option value="disabled_for_local">
+              Disabled for local addresses
+            </option>
             <option value="enabled">Enabled</option>
           </select>
         </label>
@@ -141,10 +157,15 @@ export default function SecuritySection() {
             type="password"
             autoComplete="new-password"
             value={password}
-            placeholder={saved?.password_set ? "Leave blank to keep the current password" : "At least 8 characters"}
+            placeholder={
+              saved?.password_set
+                ? "Leave blank to keep the current password"
+                : "At least 8 characters"
+            }
             onChange={(e) => {
               setPassword(e.target.value);
-              if (!saved?.password_set && !requiredTouched && e.target.value) setRequired("enabled");
+              if (!saved?.password_set && !requiredTouched && e.target.value)
+                setRequired("enabled");
             }}
             style={input}
             disabled={saved === null}
@@ -164,7 +185,10 @@ export default function SecuritySection() {
           </label>
         )}
         {saved !== null && !saved.username && (
-          <p style={hint}>No login is set up, so Atlas can only be reached from your local network.</p>
+          <p style={hint}>
+            No login is set up, so Atlas can only be reached from your local
+            network.
+          </p>
         )}
         <p style={hint}>Scripts and other apps keep using the API key below.</p>
 

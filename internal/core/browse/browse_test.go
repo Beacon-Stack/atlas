@@ -173,6 +173,19 @@ func TestList_FiltersAndSortsByWhatTheProbeFound(t *testing.T) {
 	// "none" means read and found to be SDR, not "unknown".
 	eq("no HDR", names(Filter{HDR: "none"}), probeB)
 	eq("unreadable", names(Filter{Probe: "failed"}), probeC)
+	if _, err := db.Exec("UPDATE files SET owner_state = 'tracked', owner_title = 'The Long Goodbye', season = 2, episode = 5 WHERE name = ?", probeB); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec("UPDATE files SET owner_state = 'untracked' WHERE name = ?", probeA); err != nil {
+		t.Fatal(err)
+	}
+	eq("tracked", names(Filter{Owner: "tracked"}), probeB)
+	eq("untracked", names(Filter{Owner: "untracked"}), probeA)
+	// The search also finds a file by the title its app knows it by.
+	eq("by title", names(Filter{Query: "long goodbye"}), probeB)
+	if p, _ := List(ctx, db, Filter{Owner: "tracked"}); p.Files[0].Season == nil || *p.Files[0].Season != 2 || *p.Files[0].Episode != 5 {
+		t.Errorf("episode numbers = %+v", p.Files[0])
+	}
 	if got := names(Filter{Sort: "duration", Desc: true}); got[0] != probeA || got[1] != probeB {
 		t.Errorf("longest first = %v", got)
 	}

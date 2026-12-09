@@ -27,6 +27,7 @@ import (
 	"github.com/beacon-stack/atlas/internal/api/ws"
 	"github.com/beacon-stack/atlas/internal/config"
 	"github.com/beacon-stack/atlas/internal/core/mediaprobe"
+	"github.com/beacon-stack/atlas/internal/core/ownership"
 	"github.com/beacon-stack/atlas/internal/core/scan"
 	"github.com/beacon-stack/atlas/internal/core/sources"
 	"github.com/beacon-stack/atlas/internal/db"
@@ -189,6 +190,8 @@ func run() error {
 	// schedule. It only reads the disk.
 	scanner := scan.New(database.SQL, checker, cfg.Scan.StallTimeout, logger)
 	scanner.SetProber(mediaprobe.New(ffprobePath, time.Minute), cfg.Scan.ProbeWorkers)
+	// After each listing, ask Pilot and Prism which of the files they track.
+	scanner.SetAfterWalk(ownership.New(database.SQL, pulseMgr, ownership.NewClient(nil), logger).Sync)
 	scanCtx, stopScan := context.WithCancel(context.Background())
 	scanDone := make(chan struct{})
 	go func() {
@@ -217,7 +220,7 @@ func run() error {
 		FFprobePath: ffprobePath,
 		WSHub:       wsHub,
 		PulseStatus: pulseMgr.Status,
-		Sources:     &v1.SourcesDeps{Sources: sourceSvc, PulseEnabled: func() bool { return cfg.Pulse.URL != "" }, Scanner: scanner},
+		Sources:     &v1.SourcesDeps{Sources: sourceSvc, PulseEnabled: func() bool { return cfg.Pulse.URL != "" }, Scanner: scanner, DB: database.SQL},
 		Files:       &v1.FilesDeps{DB: database.SQL, Scanner: scanner},
 		LogSystem:   logSystem,
 		DockerLogs:  beaconlog.NewDockerLogsReader(),

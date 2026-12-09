@@ -1,6 +1,11 @@
 import { useEffect, useState, type FormEvent } from "react";
 import { Lock } from "lucide-react";
-import { getAuthStatus, login, safeNextPath, type AuthStatus } from "@/lib/auth";
+import {
+  getAuthStatus,
+  login,
+  safeNextPath,
+  type AuthStatus,
+} from "@/lib/auth";
 
 const inputStyle: React.CSSProperties = {
   height: 36,
@@ -38,7 +43,9 @@ export default function LoginPage() {
         if (s.authenticated) window.location.replace(nextPath());
         else setStatus(s);
       })
-      .catch((err: unknown) => setError(err instanceof Error ? err.message : "Could not reach Atlas."));
+      .catch((err: unknown) =>
+        setError(err instanceof Error ? err.message : "Could not reach Atlas."),
+      );
   }, []);
 
   async function onSubmit(e: FormEvent) {
@@ -84,21 +91,47 @@ export default function LoginPage() {
         }}
       >
         <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
-          <Lock size={20} strokeWidth={1.75} style={{ color: "var(--color-accent)" }} />
-          <h1 style={{ margin: 0, fontSize: 18, fontWeight: 600, color: "var(--color-text-primary)" }}>
+          <Lock
+            size={20}
+            strokeWidth={1.75}
+            style={{ color: "var(--color-accent)" }}
+          />
+          <h1
+            style={{
+              margin: 0,
+              fontSize: 18,
+              fontWeight: 600,
+              color: "var(--color-text-primary)",
+            }}
+          >
             Sign in
           </h1>
         </div>
 
         {status === null && !error && (
-          <p style={{ margin: 0, fontSize: 13, color: "var(--color-text-secondary)" }}>Checking…</p>
+          <p
+            style={{
+              margin: 0,
+              fontSize: 13,
+              color: "var(--color-text-secondary)",
+            }}
+          >
+            Checking…
+          </p>
         )}
 
         {noLogin && (
-          <p style={{ margin: 0, fontSize: 13, lineHeight: 1.5, color: "var(--color-text-secondary)" }}>
-            Atlas only accepts connections from your local network until you set a username and
-            password. Open Atlas from a device on your network and go to{" "}
-            <strong>Settings → Security</strong>.
+          <p
+            style={{
+              margin: 0,
+              fontSize: 13,
+              lineHeight: 1.5,
+              color: "var(--color-text-secondary)",
+            }}
+          >
+            Atlas only accepts connections from your local network until you set
+            a username and password. Open Atlas from a device on your network
+            and go to <strong>Settings → Security</strong>.
           </p>
         )}
 
@@ -131,7 +164,10 @@ export default function LoginPage() {
         )}
 
         {error && (
-          <div role="alert" style={{ fontSize: 13, color: "var(--color-danger)" }}>
+          <div
+            role="alert"
+            style={{ fontSize: 13, color: "var(--color-danger)" }}
+          >
             {error}
           </div>
         )}

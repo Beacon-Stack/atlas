@@ -101,6 +101,7 @@ func newTestEnvWith(t *testing.T, apiKey string, settings middleware.AuthSetting
 		WSHub:        ws.NewHub(logger),
 		Sources: &v1.SourcesDeps{
 			Sources: sources.New(sqlDB, noPulse{}, sources.NewOwnerClient(nil), sources.Checker{Roots: []string{dir}}, logger),
+			DB:      sqlDB,
 		},
 		Files: &v1.FilesDeps{DB: sqlDB, Scanner: scan.New(sqlDB, sources.Checker{Roots: []string{dir}}, time.Second, logger)},
 		Static: http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
