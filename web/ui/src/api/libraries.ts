@@ -66,6 +66,16 @@ export interface Library {
   ownership_at?: string;
   /** Why the last comparison with the app could not be made. */
   ownership_error?: string;
+  /** Folders inside the library that the last scan could not read. */
+  unreadable_folders: UnreadableFolder[];
+}
+
+/** Mirrors unreadableFolderBody in internal/api/v1/sources.go. */
+export interface UnreadableFolder {
+  path: string;
+  /** Why, such as "permission denied". */
+  detail: string;
+  since: string;
 }
 
 export function useSources() {

@@ -28,6 +28,8 @@ at `http://<this-host>:8888`.
 
 The media folder must be mounted at the same path Pilot and Prism use
 (usually `/data`), because they report library folders by that path.
+A library folder may be a symlink. Library folders must not sit inside
+one another.
 
 ## Settings
 

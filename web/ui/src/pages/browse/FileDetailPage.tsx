@@ -15,6 +15,8 @@ import {
   videoCodecLabel,
 } from "@/lib/media";
 import StatusPill from "@/components/StatusPill";
+import RemovalHelp from "@/components/RemovalHelp";
+import { fileRemoval } from "@/lib/removal";
 import { useLibraries } from "@/api/libraries";
 import { useFile, type MediaFile, type Stream } from "@/api/files";
 import { classLabel } from "./BrowsePage";
@@ -359,6 +361,21 @@ export default function FileDetailPage() {
         streams={subtitles}
         format={(s) => subtitleCodecLabel(s.codec)}
       />
+
+      <div
+        style={{
+          ...card,
+          marginTop: 20,
+          display: "flex",
+          flexDirection: "column",
+          gap: 12,
+        }}
+      >
+        <RemovalHelp
+          label="How to remove this file"
+          removal={fileRemoval(f, library?.source_name)}
+        />
+      </div>
     </div>
   );
 }

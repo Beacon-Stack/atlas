@@ -20,6 +20,14 @@ func TestClass(t *testing.T) {
 		// A word inside another word is not a match.
 		"Resampled (2019)/Resampled.2019.mkv":       Video,
 		"The Trailers Park (2001)/Trailerspark.mkv": Video,
+		// Titles that carry the words themselves.
+		"Trailer Park Boys/Season 01/Trailer Park Boys - S01E01 - Pilot.mkv": Video,
+		"Extras/Season 01/Extras - S01E01.mkv":                               Video,
+		"Other/Some Movie (2020)/Some Movie (2020).mkv":                      Video,
+		"The Sample (2019)/The Sample (2019).mkv":                            Video,
+		"Extras/Season 01/Extras/Outtakes.mkv":                               Extra,
+		"Movie (2020)/sample-movie.mkv":                                      Sample,
+		"Movie (2020)/sample.mkv":                                            Sample,
 		// Only videos become samples or extras.
 		"Movie (2020)/Extras/notes.nfo": Metadata,
 		"top-level.mkv":                 Video,

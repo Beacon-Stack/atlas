@@ -211,6 +211,37 @@ func run() error {
 		<-scanDone
 	}()
 
+	// ── Pulse answering late ──────────────────────────────────────────────
+	// When the first registration fails, the first sync and scan find no
+	// libraries. Once Pulse does answer, read them and scan at once
+	// instead of waiting for the next scheduled runs.
+	lateDone := make(chan struct{})
+	go func() {
+		defer close(lateDone)
+		select {
+		case <-pulseMgr.Done():
+		case <-syncCtx.Done():
+			return
+		}
+		if pulseMgr.Status().State != pulse.StateFailed {
+			return
+		}
+		select {
+		case <-pulseMgr.Connected():
+			logger.Info("pulse is reachable now; reading the libraries")
+			if _, err := sourceSvc.Sync(syncCtx); err == nil {
+				scanner.Wake()
+			}
+		case <-syncCtx.Done():
+		}
+	}()
+	// At shutdown this runs before the defers above it: end the sync it
+	// may be in and wait for it, so the database is still open.
+	defer func() {
+		stopSync()
+		<-lateDone
+	}()
+
 	// ── HTTP server ───────────────────────────────────────────────────────
 	router := api.NewRouter(api.RouterConfig{
 		Auth: cfg.Auth.APIKey,

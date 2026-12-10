@@ -1,5 +1,6 @@
 import { useState, type CSSProperties } from "react";
 import { Link } from "react-router-dom";
+import { useRowLink } from "@/lib/rowLink";
 import PageHeader from "@beacon-shared/PageHeader";
 import TableScroll from "@beacon-shared/TableScroll";
 import { card } from "@/lib/styles";
@@ -16,6 +17,8 @@ import {
   type KeeperReason,
 } from "@/api/duplicates";
 import { audioLine, videoLine } from "@/pages/browse/BrowsePage";
+import RemovalHelp from "@/components/RemovalHelp";
+import { groupRemoval } from "@/lib/removal";
 
 const button: CSSProperties = {
   height: 30,
@@ -91,8 +94,9 @@ function MemberRow({
   const folder = f.rel_path.includes("/")
     ? f.rel_path.slice(0, f.rel_path.lastIndexOf("/"))
     : "";
+  const row = useRowLink(`/browse/${f.id}`);
   return (
-    <tr>
+    <tr {...row}>
       <td style={{ ...td, minWidth: 300 }}>
         <Link
           to={`/browse/${f.id}`}
@@ -229,6 +233,20 @@ function GroupCard({
           </tbody>
         </table>
       </TableScroll>
+      <div
+        style={{
+          padding: 12,
+          borderTop: "1px solid var(--color-border-subtle)",
+        }}
+      >
+        <RemovalHelp
+          label="How to remove the extra copies"
+          removal={groupRemoval(
+            group,
+            (id) => libraries.find((l) => l.id === id)?.source_name,
+          )}
+        />
+      </div>
     </section>
   );
 }
@@ -263,7 +281,7 @@ export default function DuplicatesPage() {
     <div style={{ padding: 24 }}>
       <PageHeader
         title="Duplicates"
-        description="Videos you have more than once. Atlas only lists them; it does not remove anything."
+        description="Videos you have more than once. Atlas does not remove anything; it can show you the command to do it yourself."
       />
 
       <div

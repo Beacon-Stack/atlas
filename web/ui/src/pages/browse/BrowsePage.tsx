@@ -1,5 +1,6 @@
 import { useEffect, useState, type CSSProperties } from "react";
 import { Link } from "react-router-dom";
+import { useRowLink } from "@/lib/rowLink";
 import PageHeader from "@beacon-shared/PageHeader";
 import TableScroll from "@beacon-shared/TableScroll";
 import { card } from "@/lib/styles";
@@ -142,8 +143,9 @@ function FileRow({
   const folder = file.rel_path.includes("/")
     ? file.rel_path.slice(0, file.rel_path.lastIndexOf("/"))
     : "";
+  const row = useRowLink(`/browse/${file.id}`);
   return (
-    <tr style={file.missing_since ? { opacity: 0.6 } : undefined}>
+    <tr {...row} style={file.missing_since ? { opacity: 0.6 } : undefined}>
       <td style={{ ...td, minWidth: 280 }}>
         <Link
           to={`/browse/${file.id}`}
