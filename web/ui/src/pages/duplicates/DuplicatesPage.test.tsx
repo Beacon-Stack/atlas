@@ -59,6 +59,9 @@ function renderWith(answer: (url: string) => DuplicatesAnswer) {
   const fetchMock = vi.fn(
     async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input);
+      if (url.includes("/removal-requests")) {
+        return new Response(JSON.stringify({ requests: [] }), { status: 200 });
+      }
       if (url.includes("/libraries")) {
         return new Response(
           JSON.stringify({
