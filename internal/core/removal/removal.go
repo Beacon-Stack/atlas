@@ -1,0 +1,350 @@
+// Package removal asks the app that owns a library to put a file on its
+// review list, and remembers that it asked.
+//
+// Atlas removes nothing. A person marks a file here; Prism or Pilot
+// shows it to them again, checks it, and removes it only when they
+// confirm there. This package makes one request to the app and reads
+// the answer back later. It never touches the media folders.
+package removal
+
+import (
+	"bytes"
+	"context"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"log/slog"
+	"net/http"
+	"net/url"
+	"strings"
+	"sync"
+	"time"
+
+	dbgen "github.com/beacon-stack/atlas/internal/db/generated"
+	"github.com/beacon-stack/atlas/internal/pulse"
+)
+
+// Statuses, as the owning app reports them.
+const (
+	StatusPending   = "pending"
+	StatusRemoved   = "removed"
+	StatusDismissed = "dismissed"
+)
+
+// Reasons sent to the app.
+const (
+	ReasonDuplicateTitle     = "duplicate_title"
+	ReasonDuplicateIdentical = "duplicate_identical"
+	ReasonOther              = "other"
+)
+
+// ErrFileNotFound is returned for an unknown file id.
+var ErrFileNotFound = errors.New("file not found")
+
+// RefusedError says why a file was not marked. Its text is for a person.
+type RefusedError struct{ Reason string }
+
+func (e *RefusedError) Error() string { return e.Reason }
+
+func refuse(format string, args ...any) error {
+	return &RefusedError{Reason: fmt.Sprintf(format, args...)}
+}
+
+// UnreachableError means the owning app could not be asked.
+type UnreachableError struct{ Reason string }
+
+func (e *UnreachableError) Error() string { return e.Reason }
+
+// Request is one file marked for removal.
+type Request struct {
+	FileID      string
+	SourceID    string
+	App         string // the owning app's name, as Pulse knows it
+	Status      string
+	Detail      string // why the app last left the file alone
+	RequestedAt string
+	CheckedAt   string
+}
+
+// Discoverer finds the owning apps and their API keys. *pulse.Manager
+// implements it.
+type Discoverer interface {
+	MediaManagers(ctx context.Context) ([]pulse.Peer, error)
+}
+
+// refreshEvery is how often, at most, the apps are asked what became of
+// the requests that still wait.
+const refreshEvery = 15 * time.Second
+
+const maxResponse = 1 << 20
+
+// Service marks files and follows what the apps decide.
+type Service struct {
+	q        *dbgen.Queries
+	discover Discoverer
+	http     *http.Client
+	logger   *slog.Logger
+	now      func() time.Time
+
+	mu        sync.Mutex
+	refreshed time.Time
+}
+
+// New builds the service. A nil httpClient uses one with a 15-second
+// timeout per request.
+func New(db *sql.DB, discover Discoverer, httpClient *http.Client, logger *slog.Logger) *Service {
+	if httpClient == nil {
+		httpClient = &http.Client{Timeout: 15 * time.Second}
+	}
+	return &Service{q: dbgen.New(db), discover: discover, http: httpClient, logger: logger, now: time.Now}
+}
+
+// remote is the part of the app's answer Atlas reads.
+type remote struct {
+	ID        string `json:"id"`
+	Status    string `json:"status"`
+	LastError string `json:"last_error"`
+}
+
+// Mark asks the app that owns fileID's library to put the file on its
+// review list. keepFileID is the copy that is kept when the file is a
+// duplicate, or empty. Marking a file that already waits is harmless:
+// the app answers with the waiting request.
+func (s *Service) Mark(ctx context.Context, fileID, keepFileID, reason string) (Request, error) {
+	file, src, err := s.fileAndSource(ctx, fileID)
+	if err != nil {
+		return Request{}, err
+	}
+	if file.MissingSince != nil {
+		return Request{}, refuse("the last scan did not find this file")
+	}
+	body := map[string]any{
+		"path": file.Path, "size_bytes": file.SizeBytes, "modified_at_ns": file.MtimeNs,
+		"reason": ReasonOther, "requested_by": "atlas",
+	}
+	if keepFileID != "" {
+		if keepFileID == fileID {
+			return Request{}, refuse("the copy to keep is the file itself")
+		}
+		keep, keepSrc, err := s.fileAndSource(ctx, keepFileID)
+		if err != nil {
+			return Request{}, refuse("the copy to keep is not known to Atlas any more")
+		}
+		if keep.MissingSince != nil {
+			return Request{}, refuse("the last scan did not find the copy to keep")
+		}
+		if keepSrc.ID != src.ID {
+			return Request{}, refuse("the copy to keep is in a library of %s, which %s cannot check", keepSrc.Name, src.Name)
+		}
+		switch reason {
+		case ReasonDuplicateTitle, ReasonDuplicateIdentical:
+			body["reason"] = reason
+		case "", ReasonOther:
+		default:
+			return Request{}, refuse("unknown reason %q", reason)
+		}
+		body["keep_path"] = keep.Path
+	} else if reason != "" && reason != ReasonOther {
+		return Request{}, refuse("a duplicate needs the copy that is kept")
+	}
+
+	peer, err := s.peer(ctx, src)
+	if err != nil {
+		return Request{}, err
+	}
+	payload, err := json.Marshal(body)
+	if err != nil {
+		return Request{}, err
+	}
+	var got remote
+	status, detail, err := s.call(ctx, http.MethodPost, peer, "/api/v1/removal-requests", payload, &got)
+	if err != nil {
+		return Request{}, &UnreachableError{Reason: fmt.Sprintf("%s could not be asked: %s", src.Name, err)}
+	}
+	switch {
+	case status == http.StatusOK || status == http.StatusCreated:
+	case status == http.StatusUnprocessableEntity || status == http.StatusBadRequest:
+		return Request{}, refuse("%s refused: %s", src.Name, detail)
+	case status == http.StatusNotFound || status == http.StatusMethodNotAllowed:
+		return Request{}, refuse("this version of %s cannot take removal requests", src.Name)
+	default:
+		return Request{}, &UnreachableError{Reason: fmt.Sprintf("%s answered %d", src.Name, status)}
+	}
+	if got.ID == "" {
+		return Request{}, &UnreachableError{Reason: src.Name + " gave an answer Atlas could not read"}
+	}
+	if got.Status == "" {
+		got.Status = StatusPending
+	}
+	now := s.now().UTC().Format(time.RFC3339)
+	if err := s.q.UpsertRemovalRequest(ctx, dbgen.UpsertRemovalRequestParams{
+		FileID: fileID, SourceID: src.ID, RemoteID: got.ID, Status: got.Status, Detail: got.LastError,
+		RequestedAt: now, CheckedAt: now,
+	}); err != nil {
+		return Request{}, fmt.Errorf("recording the request: %w", err)
+	}
+	s.logger.InfoContext(ctx, "file marked for removal", "path", file.Path, "app", src.Name)
+	return Request{FileID: fileID, SourceID: src.ID, App: src.Name, Status: got.Status, Detail: got.LastError, RequestedAt: now, CheckedAt: now}, nil
+}
+
+// List returns every file that was marked, newest first. Requests that
+// still wait are first checked with their apps, at most every 15
+// seconds; an app that does not answer leaves its requests as they were.
+func (s *Service) List(ctx context.Context) ([]Request, error) {
+	s.refresh(ctx)
+	rows, err := s.q.ListRemovalRequests(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("listing removal requests: %w", err)
+	}
+	names := map[string]string{}
+	if sources, err := s.q.ListSources(ctx); err == nil {
+		for _, src := range sources {
+			names[src.ID] = src.Name
+		}
+	}
+	out := make([]Request, 0, len(rows))
+	for _, r := range rows {
+		out = append(out, Request{
+			FileID: r.FileID, SourceID: r.SourceID, App: names[r.SourceID], Status: r.Status, Detail: r.Detail,
+			RequestedAt: r.RequestedAt, CheckedAt: r.CheckedAt,
+		})
+	}
+	return out, nil
+}
+
+func (s *Service) refresh(ctx context.Context) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.now().Sub(s.refreshed) < refreshEvery {
+		return
+	}
+	rows, err := s.q.ListRemovalRequests(ctx)
+	if err != nil {
+		return
+	}
+	var waiting []dbgen.RemovalRequest
+	for _, r := range rows {
+		if r.Status == StatusPending {
+			waiting = append(waiting, r)
+		}
+	}
+	s.refreshed = s.now()
+	if len(waiting) == 0 {
+		return
+	}
+	peers, err := s.discover.MediaManagers(ctx)
+	if err != nil {
+		return
+	}
+	sources, err := s.q.ListSources(ctx)
+	if err != nil {
+		return
+	}
+	peerOf := map[string]pulse.Peer{}
+	for _, src := range sources {
+		for _, p := range peers {
+			if p.ID == src.PulseServiceID {
+				peerOf[src.ID] = p
+			}
+		}
+	}
+	for _, r := range waiting {
+		peer, ok := peerOf[r.SourceID]
+		if !ok {
+			continue
+		}
+		var got remote
+		status, _, err := s.call(ctx, http.MethodGet, peer, "/api/v1/removal-requests/"+url.PathEscape(r.RemoteID), nil, &got)
+		if err != nil {
+			continue
+		}
+		at := s.now().UTC().Format(time.RFC3339)
+		switch {
+		case status == http.StatusOK && got.Status != "":
+			_ = s.q.SetRemovalRequestStatus(ctx, dbgen.SetRemovalRequestStatusParams{Status: got.Status, Detail: got.LastError, CheckedAt: at, FileID: r.FileID})
+		case status == http.StatusNotFound:
+			// The app no longer knows the request: nothing waits there.
+			_ = s.q.DeleteRemovalRequest(ctx, r.FileID)
+		}
+	}
+}
+
+func (s *Service) fileAndSource(ctx context.Context, fileID string) (dbgen.File, dbgen.Source, error) {
+	file, err := s.q.GetFile(ctx, fileID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return file, dbgen.Source{}, ErrFileNotFound
+	}
+	if err != nil {
+		return file, dbgen.Source{}, fmt.Errorf("reading the file: %w", err)
+	}
+	lib, err := s.q.GetLibrary(ctx, file.LibraryID)
+	if err != nil {
+		return file, dbgen.Source{}, fmt.Errorf("reading the library: %w", err)
+	}
+	src, err := s.q.GetSource(ctx, lib.SourceID)
+	if err != nil {
+		return file, dbgen.Source{}, fmt.Errorf("reading the library's app: %w", err)
+	}
+	return file, src, nil
+}
+
+func (s *Service) peer(ctx context.Context, src dbgen.Source) (pulse.Peer, error) {
+	peers, err := s.discover.MediaManagers(ctx)
+	if err != nil {
+		return pulse.Peer{}, &UnreachableError{Reason: fmt.Sprintf("Pulse could not be asked for the address of %s: %s", src.Name, err)}
+	}
+	for _, p := range peers {
+		if p.ID == src.PulseServiceID {
+			return p, nil
+		}
+	}
+	return pulse.Peer{}, &UnreachableError{Reason: src.Name + " is not registered with Pulse"}
+}
+
+// call makes one request to an app. It returns the status and, for an
+// error answer, the app's explanation.
+func (s *Service) call(ctx context.Context, method string, peer pulse.Peer, path string, payload []byte, out *remote) (status int, detail string, err error) {
+	var body io.Reader
+	if payload != nil {
+		body = bytes.NewReader(payload)
+	}
+	req, err := http.NewRequestWithContext(ctx, method, strings.TrimRight(peer.URL, "/")+path, body)
+	if err != nil {
+		return 0, "", err
+	}
+	req.Header.Set("X-Api-Key", peer.APIKey)
+	req.Header.Set("Accept", "application/json")
+	if payload != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	resp, err := s.http.Do(req)
+	if err != nil {
+		return 0, "", err
+	}
+	defer resp.Body.Close()
+	raw, err := io.ReadAll(io.LimitReader(resp.Body, maxResponse))
+	if err != nil {
+		return 0, "", err
+	}
+	if resp.StatusCode >= 300 {
+		var problem struct {
+			Detail string `json:"detail"`
+			Title  string `json:"title"`
+		}
+		_ = json.Unmarshal(raw, &problem)
+		detail = problem.Detail
+		if detail == "" {
+			detail = problem.Title
+		}
+		if detail == "" {
+			detail = "no reason given"
+		}
+		return resp.StatusCode, detail, nil
+	}
+	if err := json.Unmarshal(raw, out); err != nil {
+		return 0, "", fmt.Errorf("unreadable answer: %w", err)
+	}
+	return resp.StatusCode, "", nil
+}

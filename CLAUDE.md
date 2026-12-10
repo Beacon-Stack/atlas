@@ -10,7 +10,8 @@ of libraries read from Pilot and Prism, the file scan, track details
 read with ffprobe, matching of files to Pilot/Prism records, the
 Browse and file detail pages, and a duplicates report (same title,
 identical files). Atlas removes nothing; it shows the command to run by
-hand. No re-packaged-copy detection, findings or actions yet.
+hand, and can ask the owning app to review a file for removal. No
+re-packaged-copy detection, findings or actions yet.
 
 ## Layout
 
@@ -30,6 +31,7 @@ Standard Beacon Go app layout, copied from Morse:
 - `internal/core/nameparse/`: title, year, episode, cut and part from a file name; the key that groups files of one title
 - `internal/core/fingerprint/`: the sampled hash of a file (size plus three 1 MiB samples)
 - `internal/core/duplicates/`: title keys, duplicate groups, the suggested keeper
+- `internal/core/removal/`: asks the owning app to review a file for removal; removes nothing
 - `internal/core/classify/`: file class from its name (video, sample, subtitle, ...) and folders a scan skips
 - `internal/core/browse/`: the one hand-built SQL query, for the filtered and paged file list
 - `web/ui/`: React 19 + Vite + Tailwind v4 source; `web/static/` is the build output (not committed)
@@ -90,6 +92,17 @@ copy and run by hand (`web/ui/src/lib/removal.ts`). A file an app tracks
 gets no command, only the advice to remove it in that app; identical
 files are compared in full (`cmp`) before the `rm`; paths are quoted for
 the shell (`removal.test.ts`).
+
+A person can also mark a file for removal (`internal/core/removal`, the
+button on the file page and on each extra copy of a duplicate). Atlas
+then makes one request to the app that owns the library
+(`POST /api/v1/removal-requests`), and that app shows the file on its
+Review page, checks it again and removes it only when a person confirms
+there. Atlas still touches no file. It records a file as marked only
+when the app said it took it, and an app that does not answer leaves a
+waiting request as it was (`TestMark_AppThatDoesNotTakeItRecordsNothing`,
+`TestList_FollowsWhatTheAppDecided`). Prism has the endpoint; Pilot does
+not yet, and is told so plainly.
 
 When actions do ship, a file Pilot or Prism tracks is changed only by
 asking that app; Atlas acts directly only on files no app tracks, and

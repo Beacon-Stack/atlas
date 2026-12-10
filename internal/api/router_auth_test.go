@@ -29,6 +29,7 @@ import (
 	v1 "github.com/beacon-stack/atlas/internal/api/v1"
 	"github.com/beacon-stack/atlas/internal/api/ws"
 	"github.com/beacon-stack/atlas/internal/config"
+	"github.com/beacon-stack/atlas/internal/core/removal"
 	"github.com/beacon-stack/atlas/internal/core/scan"
 	"github.com/beacon-stack/atlas/internal/core/sources"
 	"github.com/beacon-stack/atlas/internal/pulse"
@@ -103,7 +104,8 @@ func newTestEnvWith(t *testing.T, apiKey string, settings middleware.AuthSetting
 			Sources: sources.New(sqlDB, noPulse{}, sources.NewOwnerClient(nil), sources.Checker{Roots: []string{dir}}, logger),
 			DB:      sqlDB,
 		},
-		Files: &v1.FilesDeps{DB: sqlDB, Scanner: scan.New(sqlDB, sources.Checker{Roots: []string{dir}}, time.Second, logger)},
+		Files:   &v1.FilesDeps{DB: sqlDB, Scanner: scan.New(sqlDB, sources.Checker{Roots: []string{dir}}, time.Second, logger)},
+		Removal: removal.New(sqlDB, noPulse{}, nil, logger),
 		Static: http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 			_, _ = w.Write([]byte("<!doctype html><title>spa</title>"))
 		}),
@@ -174,6 +176,8 @@ var protectedEndpoints = []struct{ method, path string }{
 	{"GET", "/api/v1/files"},
 	{"GET", "/api/v1/files/x"},
 	{"GET", "/api/v1/files/facets"},
+	{"POST", "/api/v1/files/x/removal-request"},
+	{"GET", "/api/v1/removal-requests"},
 	{"GET", "/api/v1/duplicates"},
 	{"POST", "/api/v1/duplicates/ignore"},
 	{"DELETE", "/api/v1/duplicates/ignore"},

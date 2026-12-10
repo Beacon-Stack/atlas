@@ -16,6 +16,7 @@ import {
 } from "@/lib/media";
 import StatusPill from "@/components/StatusPill";
 import RemovalHelp from "@/components/RemovalHelp";
+import MarkForRemoval from "@/components/MarkForRemoval";
 import { fileRemoval } from "@/lib/removal";
 import { useLibraries } from "@/api/libraries";
 import { useFile, type MediaFile, type Stream } from "@/api/files";
@@ -371,6 +372,7 @@ export default function FileDetailPage() {
           gap: 12,
         }}
       >
+        <MarkForRemoval file={f} sourceName={library?.source_name} />
         <RemovalHelp
           label="How to remove this file"
           removal={fileRemoval(f, library?.source_name)}

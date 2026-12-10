@@ -18,6 +18,7 @@ import {
 } from "@/api/duplicates";
 import { audioLine, videoLine } from "@/pages/browse/BrowsePage";
 import RemovalHelp from "@/components/RemovalHelp";
+import MarkForRemoval from "@/components/MarkForRemoval";
 import { groupRemoval } from "@/lib/removal";
 
 const button: CSSProperties = {
@@ -86,9 +87,14 @@ export function summaryText(
 function MemberRow({
   member,
   library,
+  keeper,
+  kind,
 }: {
   member: DuplicateMember;
   library?: Library;
+  /** The group's suggested keeper. */
+  keeper?: DuplicateMember["file"];
+  kind: DuplicateKind;
 }) {
   const f = member.file;
   const folder = f.rel_path.includes("/")
@@ -141,6 +147,18 @@ function MemberRow({
         {member.keeper && member.reason && (
           <div style={muted}>
             Suggested keeper: {reasonText[member.reason]}.
+          </div>
+        )}
+        {!member.keeper && (
+          <div style={{ marginTop: 8 }}>
+            <MarkForRemoval
+              file={f}
+              sourceName={library?.source_name}
+              keep={keeper}
+              reason={
+                kind === "identical" ? "duplicate_identical" : "duplicate_title"
+              }
+            />
           </div>
         )}
       </td>
@@ -227,6 +245,8 @@ function GroupCard({
               <MemberRow
                 key={m.file.id}
                 member={m}
+                keeper={group.members.find((k) => k.keeper)?.file}
+                kind={group.kind}
                 library={libraries.find((l) => l.id === m.file.library_id)}
               />
             ))}
