@@ -101,6 +101,9 @@ function renderWith(detail: FileDetail | null) {
     "fetch",
     vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input);
+      if (url.includes("/removal-requests")) {
+        return new Response(JSON.stringify({ requests: [] }), { status: 200 });
+      }
       if (url.includes("/libraries")) {
         return new Response(
           JSON.stringify({

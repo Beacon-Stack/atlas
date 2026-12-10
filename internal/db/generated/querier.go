@@ -20,12 +20,14 @@ type Querier interface {
 	DeleteLibrary(ctx context.Context, id string) error
 	DeleteOwnerRecordsBySource(ctx context.Context, sourceID string) error
 	DeleteProbeRaw(ctx context.Context, fileID string) error
+	DeleteRemovalRequest(ctx context.Context, fileID string) error
 	DeleteSource(ctx context.Context, id string) error
 	DeleteStreamsByFile(ctx context.Context, fileID string) error
 	DeleteUnreadableFolder(ctx context.Context, arg DeleteUnreadableFolderParams) error
 	GetFile(ctx context.Context, id string) (File, error)
 	GetLibrary(ctx context.Context, id string) (Library, error)
 	GetProbeRaw(ctx context.Context, fileID string) (string, error)
+	GetSource(ctx context.Context, id string) (Source, error)
 	InsertDuplicateIgnore(ctx context.Context, arg InsertDuplicateIgnoreParams) error
 	InsertFile(ctx context.Context, arg InsertFileParams) error
 	InsertOwnerRecord(ctx context.Context, arg InsertOwnerRecordParams) error
@@ -38,6 +40,7 @@ type Querier interface {
 	ListFilesToProbe(ctx context.Context, arg ListFilesToProbeParams) ([]ListFilesToProbeRow, error)
 	ListLibraries(ctx context.Context) ([]Library, error)
 	ListLibrariesBySource(ctx context.Context, sourceID string) ([]Library, error)
+	ListRemovalRequests(ctx context.Context) ([]RemovalRequest, error)
 	ListSources(ctx context.Context) ([]Source, error)
 	ListStreamsByFile(ctx context.Context, fileID string) ([]Stream, error)
 	ListUnreadableFolders(ctx context.Context) ([]UnreadableFolder, error)
@@ -52,6 +55,7 @@ type Querier interface {
 	SetLibraryKeepWithoutOwner(ctx context.Context, arg SetLibraryKeepWithoutOwnerParams) error
 	SetLibraryScanError(ctx context.Context, arg SetLibraryScanErrorParams) error
 	SetLibraryScanResult(ctx context.Context, arg SetLibraryScanResultParams) error
+	SetRemovalRequestStatus(ctx context.Context, arg SetRemovalRequestStatusParams) error
 	SetSourceRecordsError(ctx context.Context, arg SetSourceRecordsErrorParams) error
 	// A list was held back; the next one that says the same is accepted.
 	SetSourceRecordsHeld(ctx context.Context, arg SetSourceRecordsHeldParams) error
@@ -60,6 +64,7 @@ type Querier interface {
 	UpdateFileSeen(ctx context.Context, arg UpdateFileSeenParams) error
 	UpsertLibrary(ctx context.Context, arg UpsertLibraryParams) (Library, error)
 	UpsertProbeRaw(ctx context.Context, arg UpsertProbeRawParams) error
+	UpsertRemovalRequest(ctx context.Context, arg UpsertRemovalRequestParams) error
 	UpsertSource(ctx context.Context, arg UpsertSourceParams) (Source, error)
 	// since keeps the time the folder was first found unreadable.
 	UpsertUnreadableFolder(ctx context.Context, arg UpsertUnreadableFolderParams) error

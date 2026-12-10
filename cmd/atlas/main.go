@@ -29,6 +29,7 @@ import (
 	"github.com/beacon-stack/atlas/internal/core/duplicates"
 	"github.com/beacon-stack/atlas/internal/core/mediaprobe"
 	"github.com/beacon-stack/atlas/internal/core/ownership"
+	"github.com/beacon-stack/atlas/internal/core/removal"
 	"github.com/beacon-stack/atlas/internal/core/scan"
 	"github.com/beacon-stack/atlas/internal/core/sources"
 	"github.com/beacon-stack/atlas/internal/db"
@@ -261,9 +262,11 @@ func run() error {
 		PulseStatus: pulseMgr.Status,
 		Sources:     &v1.SourcesDeps{Sources: sourceSvc, PulseEnabled: func() bool { return cfg.Pulse.URL != "" }, Scanner: scanner, DB: database.SQL},
 		Files:       &v1.FilesDeps{DB: database.SQL, Scanner: scanner},
-		LogSystem:   logSystem,
-		DockerLogs:  beaconlog.NewDockerLogsReader(),
-		Static:      web.ServeStatic(),
+		// Asks Prism or Pilot to review a file; removes nothing itself.
+		Removal:    removal.New(database.SQL, pulseMgr, nil, logger),
+		LogSystem:  logSystem,
+		DockerLogs: beaconlog.NewDockerLogsReader(),
+		Static:     web.ServeStatic(),
 	})
 
 	addr := net.JoinHostPort(cfg.Server.Host, strconv.Itoa(cfg.Server.Port))
