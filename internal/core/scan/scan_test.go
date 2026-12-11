@@ -333,3 +333,121 @@ func TestScan_UnreachableOrEmptyLibraryMarksNothing(t *testing.T) {
 		})
 	}
 }
+
+// A library folder that is a symlink (a short name for a share) is
+// walked at its real path. The exclude list must hold whichever of the
+// two names it was written with.
+func TestScan_ExcludeHoldsWhenTheLibraryFolderIsASymlink(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		exclude func(link, realDir string) string
+	}{
+		{"excluded by the name the apps use", func(link, _ string) string { return filepath.Join(link, "torrents") }},
+		{"excluded by the real path", func(_, realDir string) string { return filepath.Join(realDir, "torrents") }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root := testutil.MediaRoot(t)
+			realDir := filepath.Join(root, "shares", "nas", "movies")
+			testutil.WriteFile(t, filepath.Join(realDir, "A (2020)", "A.mkv"), "x")
+			testutil.WriteFile(t, filepath.Join(realDir, "torrents", "seeding.mkv"), "x")
+			link := filepath.Join(root, "movies")
+			if err := os.Symlink(realDir, link); err != nil {
+				t.Fatal(err)
+			}
+			db := testutil.DB(t)
+			q := dbgen.New(db)
+			const now = "2026-01-01T00:00:00Z"
+			ctx := context.Background()
+			_, _ = q.UpsertSource(ctx, dbgen.UpsertSourceParams{ID: "s1", PulseServiceID: "p1", Name: "prism", Kind: "movies", ApiUrl: "u", Status: "online", CreatedAt: now, UpdatedAt: now})
+			_, _ = q.UpsertLibrary(ctx, dbgen.UpsertLibraryParams{ID: "l1", SourceID: "s1", OwnerLibraryID: "o1", Name: "Movies", RootPath: link, State: "ok", CreatedAt: now, UpdatedAt: now})
+			checker := sources.Checker{Roots: []string{root}, Exclude: []string{tc.exclude(link, realDir)}, Timeout: 5 * time.Second}
+			New(db, checker, 5*time.Second, slog.New(slog.NewTextHandler(io.Discard, nil))).ScanAll(ctx)
+
+			var n int
+			var path string
+			if err := db.QueryRow(`SELECT COUNT(*), COALESCE(MIN(path), '') FROM files`).Scan(&n, &path); err != nil {
+				t.Fatal(err)
+			}
+			if want := filepath.Join(link, "A (2020)", "A.mkv"); n != 1 || path != want {
+				t.Fatalf("recorded %d files (first %q); want only %q", n, path, want)
+			}
+		})
+	}
+}
+
+func (e *env) unreadable() []dbgen.UnreadableFolder {
+	e.t.Helper()
+	fs, err := e.q.ListUnreadableFolders(context.Background())
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	return fs
+}
+
+// A folder that cannot be read says nothing about its files: it is
+// reported, and what Atlas knew of them stays as it was.
+func TestScan_UnreadableFolderIsReportedAndItsFilesAreKept(t *testing.T) {
+	if os.Getuid() == 0 {
+		t.Skip("root can read every folder")
+	}
+	e := newEnv(t, 12)
+	e.scan()
+	locked := filepath.Join(e.lib, "Movie 00 (2020)")
+	if err := os.Chmod(locked, 0); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(locked, 0o755) }) //nolint:gosec // restores a test folder
+
+	e.scan()
+	e.scan()
+	if n := len(e.rows()); n != 12 {
+		t.Fatalf("rows = %d; want all 12 kept", n)
+	}
+	if n := e.missing(); n != 0 {
+		t.Fatalf("%d files marked missing; want none", n)
+	}
+	got := e.unreadable()
+	if len(got) != 1 || got[0].Path != locked || got[0].LibraryID != "l1" || !strings.Contains(got[0].Detail, "permission denied") {
+		t.Fatalf("unreadable folders = %+v; want %s, permission denied", got, locked)
+	}
+	if l := e.library(); l.LastScanError != "" {
+		t.Errorf("scan error = %q; an unreadable folder is not a failed scan", l.LastScanError)
+	}
+
+	// A file elsewhere that really went is still noticed.
+	if err := os.RemoveAll(filepath.Join(e.lib, "Movie 01 (2020)")); err != nil {
+		t.Fatal(err)
+	}
+	e.scan()
+	if n := e.missing(); n != 1 {
+		t.Fatalf("%d files marked missing; want the one that was deleted", n)
+	}
+
+	// Readable again: the folder leaves the list.
+	if err := os.Chmod(locked, 0o755); err != nil { //nolint:gosec // a test folder
+		t.Fatal(err)
+	}
+	e.scan()
+	if got := e.unreadable(); len(got) != 0 {
+		t.Fatalf("unreadable folders = %+v; want none once it can be read", got)
+	}
+}
+
+// When the rules that sort files by name change, rows written under the
+// old rules are put right by the next scan, without reading the file again.
+func TestScan_ClassIsCorrectedWhenTheRulesChange(t *testing.T) {
+	e := newEnv(t, 1)
+	e.scan()
+	const rel = "Movie 00 (2020)/Movie 00.mkv"
+	if _, err := e.db.Exec(`UPDATE files SET class = 'extra', probe_state = 'ok', sample_hash = 'h' WHERE rel_path = ?`, rel); err != nil {
+		t.Fatal(err)
+	}
+	e.scan()
+	f := e.rows()[rel]
+	if f.Class != "video" {
+		t.Errorf("class = %q; want video", f.Class)
+	}
+	if f.ProbeState != "ok" || f.SampleHash != "h" {
+		t.Errorf("probe_state = %q, sample_hash = %q; a new class must not throw away what was read", f.ProbeState, f.SampleHash)
+	}
+}

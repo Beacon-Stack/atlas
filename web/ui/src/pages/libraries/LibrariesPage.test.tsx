@@ -39,6 +39,7 @@ const movies: Library = {
   probe_total: 0,
   tracked_count: 0,
   untracked_count: 0,
+  unreadable_folders: [],
 };
 
 function renderWith(sources: SourcesAnswer, libraries: Library[]) {
@@ -147,6 +148,45 @@ describe("LibrariesPage", () => {
       screen.getByText("Atlas cannot find this folder."),
     ).toBeInTheDocument();
     expect(screen.getByText("Online")).toBeInTheDocument();
+  });
+
+  it("lists the folders a scan could not read in a section of their own", async () => {
+    renderWith(
+      {
+        sources: [{ ...prism }],
+        pulse_enabled: true,
+        last_sync_at: "2026-01-01T00:00:00Z",
+      },
+      [
+        {
+          ...movies,
+          unreadable_folders: [
+            {
+              path: "/data/movies/Heat (1995)",
+              detail: "permission denied",
+              since: "2026-01-01T00:00:00Z",
+            },
+          ],
+        },
+      ],
+    );
+    const heading = await screen.findByText("1 folder could not be read");
+    expect(heading).toHaveAttribute("role", "alert");
+    expect(screen.getByText("/data/movies/Heat (1995)")).toBeInTheDocument();
+    expect(screen.getByText(/permission denied/)).toBeInTheDocument();
+  });
+
+  it("shows no such section when every folder could be read", async () => {
+    renderWith(
+      {
+        sources: [{ ...prism }],
+        pulse_enabled: true,
+        last_sync_at: "2026-01-01T00:00:00Z",
+      },
+      [{ ...movies }],
+    );
+    expect(await screen.findByText("Movies")).toBeInTheDocument();
+    expect(screen.queryByText(/could not be read/)).not.toBeInTheDocument();
   });
 
   it("explains an empty page", async () => {

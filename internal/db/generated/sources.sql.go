@@ -19,7 +19,7 @@ func (q *Queries) DeleteSource(ctx context.Context, id string) error {
 }
 
 const listSources = `-- name: ListSources :many
-SELECT id, pulse_service_id, name, kind, api_url, status, last_synced_at, created_at, updated_at, records_synced_at, records_error, record_count FROM sources ORDER BY name
+SELECT id, pulse_service_id, name, kind, api_url, status, last_synced_at, created_at, updated_at, records_synced_at, records_error, record_count, records_held FROM sources ORDER BY name
 `
 
 func (q *Queries) ListSources(ctx context.Context) ([]Source, error) {
@@ -44,6 +44,7 @@ func (q *Queries) ListSources(ctx context.Context) ([]Source, error) {
 			&i.RecordsSyncedAt,
 			&i.RecordsError,
 			&i.RecordCount,
+			&i.RecordsHeld,
 		); err != nil {
 			return nil, err
 		}
@@ -83,7 +84,7 @@ ON CONFLICT (pulse_service_id) DO UPDATE SET
     status         = excluded.status,
     last_synced_at = COALESCE(excluded.last_synced_at, sources.last_synced_at),
     updated_at     = excluded.updated_at
-RETURNING id, pulse_service_id, name, kind, api_url, status, last_synced_at, created_at, updated_at, records_synced_at, records_error, record_count
+RETURNING id, pulse_service_id, name, kind, api_url, status, last_synced_at, created_at, updated_at, records_synced_at, records_error, record_count, records_held
 `
 
 type UpsertSourceParams struct {
@@ -124,6 +125,7 @@ func (q *Queries) UpsertSource(ctx context.Context, arg UpsertSourceParams) (Sou
 		&i.RecordsSyncedAt,
 		&i.RecordsError,
 		&i.RecordCount,
+		&i.RecordsHeld,
 	)
 	return i, err
 }

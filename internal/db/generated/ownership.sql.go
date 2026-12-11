@@ -138,8 +138,23 @@ func (q *Queries) SetSourceRecordsError(ctx context.Context, arg SetSourceRecord
 	return err
 }
 
+const setSourceRecordsHeld = `-- name: SetSourceRecordsHeld :exec
+UPDATE sources SET records_held = 1, records_error = ? WHERE id = ?
+`
+
+type SetSourceRecordsHeldParams struct {
+	RecordsError string `json:"recordsError"`
+	ID           string `json:"id"`
+}
+
+// A list was held back; the next one that says the same is accepted.
+func (q *Queries) SetSourceRecordsHeld(ctx context.Context, arg SetSourceRecordsHeldParams) error {
+	_, err := q.db.ExecContext(ctx, setSourceRecordsHeld, arg.RecordsError, arg.ID)
+	return err
+}
+
 const setSourceRecordsResult = `-- name: SetSourceRecordsResult :exec
-UPDATE sources SET records_synced_at = ?, records_error = '', record_count = ? WHERE id = ?
+UPDATE sources SET records_synced_at = ?, records_error = '', record_count = ?, records_held = 0 WHERE id = ?
 `
 
 type SetSourceRecordsResultParams struct {

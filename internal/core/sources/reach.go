@@ -65,6 +65,22 @@ func (c Checker) Check(path string) Reach {
 	}
 }
 
+// ExcludeResolved returns the exclude list and, added to it, where each
+// entry really is once symlinks are followed. A library reached through
+// a symlink is walked at its real path, so a folder excluded by the name
+// the apps use ("/data/tv/downloads") has to be known by its real path
+// too. An entry that cannot be resolved (it does not exist) stays as
+// written.
+func (c Checker) ExcludeResolved() []string {
+	out := append([]string{}, c.Exclude...)
+	for _, e := range c.Exclude {
+		if real, err := filepath.EvalSymlinks(e); err == nil && real != filepath.Clean(e) {
+			out = append(out, real)
+		}
+	}
+	return out
+}
+
 func (c Checker) look(path string) Reach {
 	// A symlink must not lead out of the allowed folders.
 	real, err := filepath.EvalSymlinks(path)
@@ -74,7 +90,7 @@ func (c Checker) look(path string) Reach {
 		}
 		return Reach{StateUnreachable, "Atlas cannot open this folder: " + err.Error()}
 	}
-	if pathguard.Inside(real, c.Exclude) {
+	if pathguard.Inside(real, c.ExcludeResolved()) {
 		return Reach{StateExcluded, "This folder leads into Atlas's exclude list (ATLAS_MEDIA_EXCLUDE)."}
 	}
 	if !pathguard.Inside(real, c.Roots) {

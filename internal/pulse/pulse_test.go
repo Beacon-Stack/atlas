@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -192,6 +193,66 @@ func TestManager_FailureKeepsRunningStandalone(t *testing.T) {
 		t.Fatal("Integration() must be nil after a failed registration")
 	}
 	m.Close()
+}
+
+// Pulse being down when Atlas starts must not need a restart of Atlas:
+// the manager goes on trying and connects once Pulse answers.
+func TestManager_KeepsTryingUntilPulseAnswers(t *testing.T) {
+	fake := &fakePulse{}
+	srv := httptest.NewServer(fake.handler())
+	defer srv.Close()
+
+	up := make(chan struct{})
+	register := func(cfg config.PulseConfig, host string, port int, key string, logger *slog.Logger) (*Integration, error) {
+		select {
+		case <-up:
+			return New(cfg, host, port, key, logger)
+		default:
+			return nil, errors.New("connection refused")
+		}
+	}
+	m := startRetrying(register, 5*time.Millisecond, config.PulseConfig{URL: srv.URL, APIKey: "k"}, "127.0.0.1", 8888, "k", discardLogger())
+	defer m.Close()
+	waitDone(t, m)
+	if s := m.Status(); s.State != StateFailed || s.Error != "connection refused" {
+		t.Fatalf("status after the first attempt = %+v; want failed", s)
+	}
+	select {
+	case <-m.Connected():
+		t.Fatal("connected while Pulse was down")
+	default:
+	}
+
+	close(up)
+	select {
+	case <-m.Connected():
+	case <-time.After(5 * time.Second):
+		t.Fatal("did not connect once Pulse answered")
+	}
+	if s := m.Status(); s.State != StateConnected || s.Error != "" || s.ServiceID != "svc-123" {
+		t.Fatalf("status = %+v; want connected, no error", s)
+	}
+	if m.Integration() == nil {
+		t.Fatal("Integration() is nil after connecting")
+	}
+}
+
+// Close ends the attempts.
+func TestManager_CloseStopsTrying(t *testing.T) {
+	var attempts atomic.Int64
+	failing := func(config.PulseConfig, string, int, string, *slog.Logger) (*Integration, error) {
+		attempts.Add(1)
+		return nil, errors.New("connection refused")
+	}
+	m := startRetrying(failing, 5*time.Millisecond, config.PulseConfig{URL: "http://pulse.invalid:9696", APIKey: "k"}, "0.0.0.0", 8888, "k", discardLogger())
+	waitDone(t, m)
+	m.Close()
+	time.Sleep(30 * time.Millisecond) // lets an attempt already under way finish
+	n := attempts.Load()
+	time.Sleep(60 * time.Millisecond)
+	if got := attempts.Load(); got != n {
+		t.Fatalf("%d more attempts after Close", got-n)
+	}
 }
 
 // Shutting down while registration is still retrying must not leave a

@@ -97,8 +97,6 @@ type title struct {
 	ID    string `json:"id"`
 	Title string `json:"title"`
 	Year  int    `json:"year"`
-	// Pilot only: lets a series without files be skipped.
-	EpisodeFileCount *int64 `json:"episode_file_count"`
 }
 
 type ownerFile struct {
@@ -113,8 +111,16 @@ type ownerFile struct {
 
 // titles reads a paged list ("/movies" or "/series"); listKey is the
 // field holding the items.
+//
+// The pages are cut by position, so a title added or removed while they
+// are read shifts the rest and one can be skipped or come twice. The
+// list is therefore accepted only when the app reported the same total
+// on every page and the list holds exactly that many different titles;
+// otherwise the fetch fails and the next one tries again.
 func (c *Client) titles(ctx context.Context, base, apiKey, path, listKey string) ([]title, error) {
 	var all []title
+	seen := map[string]bool{}
+	firstTotal := 0
 	for page := 1; ; page++ {
 		var raw map[string]json.RawMessage
 		u := base + path + "?page=" + strconv.Itoa(page) + "&per_page=" + strconv.Itoa(pageSize)
@@ -126,9 +132,25 @@ func (c *Client) titles(ctx context.Context, base, apiKey, path, listKey string)
 		if err := json.Unmarshal(raw[listKey], &items); err != nil {
 			return nil, fmt.Errorf("%s: no %q list in the answer", path, listKey)
 		}
-		_ = json.Unmarshal(raw["total"], &total)
-		all = append(all, items...)
+		if err := json.Unmarshal(raw["total"], &total); err != nil {
+			return nil, fmt.Errorf("%s: no total in the answer", path)
+		}
+		if page == 1 {
+			firstTotal = total
+		}
+		if total != firstTotal {
+			return nil, fmt.Errorf("%s: the app had %d titles, then %d; the list changed while it was read", path, firstTotal, total)
+		}
+		for _, it := range items {
+			if !seen[it.ID] {
+				seen[it.ID] = true
+				all = append(all, it)
+			}
+		}
 		if len(items) == 0 || len(all) >= total {
+			if len(all) != total {
+				return nil, fmt.Errorf("%s: read %d titles but the app has %d; the list changed while it was read", path, len(all), total)
+			}
 			return all, nil
 		}
 		// A list that keeps growing while it is read must still end.
@@ -166,9 +188,9 @@ func (c *Client) episodeRecords(ctx context.Context, base, apiKey string) ([]Rec
 	}
 	var out []Record
 	for _, s := range series {
-		if s.EpisodeFileCount != nil && *s.EpisodeFileCount == 0 {
-			continue
-		}
+		// Every series is asked for its files. Pilot's own count of them
+		// is not relied on to skip one: were it wrong, the files of that
+		// series would all look untracked.
 		sid := url.PathEscape(s.ID)
 		var files []ownerFile
 		if err := c.get(ctx, base+"/series/"+sid+"/files", apiKey, &files); err != nil {

@@ -3,6 +3,7 @@ package ownership
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"log/slog"
 	"sync"
@@ -90,7 +91,14 @@ func (s *Service) Sync(ctx context.Context) {
 			s.fail(ctx, src, "its file list could not be read: "+err.Error())
 			continue
 		}
-		tracked, untracked, err := s.store(ctx, src.ID, records)
+		tracked, untracked, err := s.store(ctx, src, records)
+		var held *heldError
+		if errors.As(err, &held) {
+			s.logger.Warn("ownership: file list held back; previous state kept", "source", src.Name,
+				"tracked_before", held.before, "tracked_now", held.now)
+			_ = s.q.SetSourceRecordsHeld(ctx, dbgen.SetSourceRecordsHeldParams{RecordsError: held.Error(), ID: src.ID})
+			continue
+		}
 		if err != nil {
 			s.logger.Warn("ownership: could not store the file list", "source", src.Name, "error", err)
 			s.fail(ctx, src, "the file list could not be stored: "+err.Error())
@@ -130,15 +138,41 @@ const (
 	FROM files WHERE library_id IN (SELECT id FROM libraries WHERE source_id = ?1)`
 )
 
+// A sudden drop: when at least dropMin files were tracked and the new
+// list would leave fewer than dropShare of them tracked, the list is
+// held back once.
+const (
+	dropMin   = 10
+	dropShare = 0.5
+)
+
+// heldError says a list was not applied because it would have untracked
+// most of what the app tracked a moment ago.
+type heldError struct{ before, now int64 }
+
+func (e *heldError) Error() string {
+	return fmt.Sprintf("its list now covers %d of the %d files it tracked before. That is too large a drop to be believed at once, so nothing was changed. If the next comparison says the same, it is accepted.", e.now, e.before)
+}
+
 // store replaces one source's list and re-labels its files, in one
 // transaction, so a reader never sees a half-applied list.
-func (s *Service) store(ctx context.Context, sourceID string, records []Record) (tracked, untracked int64, err error) {
+//
+// An app that answers properly from an empty or reset database would
+// turn every tracked file untracked in one step. Such a list is held
+// back (a *heldError, nothing changed) the first time; the same again
+// from the next fetch is taken as true, as with a file not found twice.
+func (s *Service) store(ctx context.Context, src dbgen.Source, records []Record) (tracked, untracked int64, err error) {
+	sourceID := src.ID
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return 0, 0, err
 	}
 	defer func() { _ = tx.Rollback() }()
 	q := s.q.WithTx(tx)
+	var before, untrackedBefore int64
+	if err := tx.QueryRowContext(ctx, countSQL, sourceID).Scan(&before, &untrackedBefore); err != nil {
+		return 0, 0, err
+	}
 	if err := q.DeleteOwnerRecordsBySource(ctx, sourceID); err != nil {
 		return 0, 0, err
 	}
@@ -162,6 +196,9 @@ func (s *Service) store(ctx context.Context, sourceID string, records []Record) 
 	}
 	if err := tx.QueryRowContext(ctx, countSQL, sourceID).Scan(&tracked, &untracked); err != nil {
 		return 0, 0, err
+	}
+	if src.RecordsHeld == 0 && before >= dropMin && float64(tracked) < dropShare*float64(before) {
+		return 0, 0, &heldError{before: before, now: tracked} // rolled back
 	}
 	now := s.now().UTC().Format(time.RFC3339)
 	if err := q.SetSourceRecordsResult(ctx, dbgen.SetSourceRecordsResultParams{

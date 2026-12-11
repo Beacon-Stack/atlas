@@ -7,9 +7,10 @@ and inventories every file in them.
 The design and build order are in the workspace plan `plans/atlas.md`
 (one folder up). Done so far: the skeleton, Pulse registration, the list
 of libraries read from Pilot and Prism, the file scan, track details
-read with ffprobe, matching of files to Pilot/Prism records, and the
+read with ffprobe, matching of files to Pilot/Prism records, the
 Browse and file detail pages, and a duplicates report (same title,
-identical files). No re-packaged-copy detection, findings or actions yet.
+identical files). Atlas removes nothing; it shows the command to run by
+hand. No re-packaged-copy detection, findings or actions yet.
 
 ## Layout
 
@@ -83,6 +84,13 @@ renames or removes anything under the media folders, and the library is
 mounted read-only. Do not add a write, even a temp file to test
 writability.
 
+Atlas removes nothing itself, by decision: where a person may want a
+file gone (the file page, a group of duplicates) it shows the command to
+copy and run by hand (`web/ui/src/lib/removal.ts`). A file an app tracks
+gets no command, only the advice to remove it in that app; identical
+files are compared in full (`cmp`) before the `rm`; paths are quoted for
+the shell (`removal.test.ts`).
+
 When actions do ship, a file Pilot or Prism tracks is changed only by
 asking that app; Atlas acts directly only on files no app tracks, and
 never on anything under `media.exclude`.
@@ -116,7 +124,19 @@ like a library whose files were all deleted. In `internal/core/scan`:
 - A file not found is first marked `missing_since`; its row is removed
   only when the next scan does not find it either.
 - Symlinks are not followed or recorded, and nothing under
-  `media.exclude` is read.
+  `media.exclude` is read. A library folder is often itself a symlink (a
+  short name for a network share) and is walked at its real path, so a
+  folder is left out when either its real path or its path as the apps
+  name it is excluded
+  (`TestScan_ExcludeHoldsWhenTheLibraryFolderIsASymlink`).
+- A folder that cannot be listed, or holds a file that cannot be
+  examined, is left out and recorded in `unreadable_folders`, which the
+  Libraries page shows in a section of its own. Rows for files beneath it
+  are not touched: not marked missing, not removed
+  (`TestScan_UnreadableFolderIsReportedAndItsFilesAreKept`).
+- A mass disappearance that is real (a person deleted a large part of a
+  library) is held back on every scan, and the library goes on saying so.
+  Nothing clears it yet; that is known and left for later.
 - Whole-disc copies are left out: `BDMV`, `CERTIFICATE`, `VIDEO_TS` and
   `AUDIO_TS` folders, and `.iso`/`.img` files (`classify.SkipDir`,
   `SkipFile`). When the leave-out rules grow, rows they now cover are
@@ -145,6 +165,16 @@ on untracked files, so a wrong `untracked` is dangerous.
   keep their state (`TestSync_FailedFetchKeepsThePreviousState`,
   `TestSync_PulseDownOrAppUnregisteredKeepsThePreviousState`).
 - The list and the labels change in one transaction.
+- A title list is refused when it changed while its pages were read (the
+  total moved, or a title came twice or was missed):
+  `TestClient_ListThatChangedWhileReadIsRefused`.
+- Every series is asked for its files. Pilot's `episode_file_count` is
+  not used to skip one.
+- A list that would leave fewer than half of a source's tracked files
+  tracked (when it had at least 10) is held back once, and accepted when
+  the next fetch says the same (`sources.records_held`,
+  `TestSync_SuddenDropIsHeldBackOnce`). An app answering from a reset
+  database looks like this.
 
 Matching is by exact path, which works because every app mounts the media
 at the same path. The fetch uses the apps' per-title endpoints (one
@@ -161,12 +191,21 @@ A false duplicate invites deleting something that is not a copy. In
   another year, samples, and files the last scan did not find are not
   grouped (`TestList_SameTitle`, `TestKey`).
 - A movie without a year, or anything without a title, gets no key.
+- An episode's key has no year (many names lack it), so two series with
+  one name share keys. `duplicates.splitRemakes` divides such a group by
+  year, and a file of unknown year is left out of it
+  (`TestList_RemakesOfASeriesAreNotGrouped`).
 - "Identical" means same size and same sampled hash. It is not proof;
   the whole files must be compared before one is ever deleted.
 - The keeper is the tracked copy when there is one, whatever its quality:
   removing it would make its app fetch the title again.
 
 Add a real file name to `nameparse_test.go` when one is parsed wrongly.
+
+`classify` calls a video an extra or a sample only on narrow evidence,
+because titles carry those words ("Extras", "Trailer Park Boys", "The
+Sample"). When its rules change, the next scan corrects the class of
+existing rows without reading the files again.
 
 ffprobe's output differs between versions. `mediaprobe` is tested against
 output recorded from real files (`testdata/`, ffprobe 6.1); add a
@@ -177,6 +216,16 @@ HDR10: its marker is in the frames, which are not read.
 directions come only from its fixed lists; values are always parameters
 (`TestList_RejectsBadInput`).
 
+## Libraries are assumed not to overlap
+
+`files.path` is unique across all libraries, so one library folder must
+not sit inside another, and two libraries must not share a folder. When
+they do, the second one fails every scan with a UNIQUE error on
+`files.path`. The same happens if Pulse gives an app a new service id
+(the app was removed from Pulse and registered again): its libraries
+arrive as new ones beside the old, until a person removes the old ones.
+Nothing checks for this yet.
+
 ## Database access
 
 SQLite runs on one connection (`internal/db/db.go`). Inside a transaction,
@@ -185,6 +234,12 @@ waits forever for the connection the transaction holds. Do disk and HTTP
 work before the transaction begins.
 
 ## Contracts with other services
+
+- **Pulse being down at startup** is not final. `pulse.Manager` goes on
+  trying to register until it succeeds or is closed, and `main` then
+  syncs the libraries and wakes the scanner at once
+  (`TestManager_KeepsTryingUntilPulseAnswers`). Atlas has no libraries
+  without Pulse, so "run standalone" (Morse's behaviour) is not enough.
 
 - **Pulse registration** (`internal/pulse/integration.go`): service type
   `library-manager`, capability `library_inventory`, and no `content:*`

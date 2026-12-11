@@ -231,3 +231,33 @@ func TestRefreshKeys_WritesOnlyWhatChanged(t *testing.T) {
 		t.Errorf("a different title from the app: changed %d rows; want 1", n)
 	}
 }
+
+// Two series with one name are not copies of each other. An episode's
+// key has no year, so the report tells them apart by the year.
+func TestList_RemakesOfASeriesAreNotGrouped(t *testing.T) {
+	db := seed(t, []file{
+		{path: "Doctor Who (1963)/Season 01/Doctor.Who.S01E01.mkv", size: 300},
+		{path: "Doctor Who (2005)/Season 01/Doctor.Who.2005.S01E01.1080p.mkv", size: 900},
+		// A second copy of the 2005 episode is still a duplicate of it.
+		{path: "Doctor.Who.2005.S01E01.720p/Doctor.Who.2005.S01E01.720p.mkv", size: 500},
+		// No year anywhere: it could be either series, so it is left out.
+		{path: "unsorted/Doctor.Who.S01E01.avi", size: 100},
+		// One series, with and without the year in the name: still grouped.
+		{path: "Andor (2022)/Season 01/Andor - S01E01.mkv", size: 800},
+		{path: "downloads/Andor.S01E01.720p.mkv", size: 400},
+	})
+	groups := list(t, db, KindTitle)
+	got := map[string]int{}
+	for _, g := range groups {
+		got[g.Key] = len(g.Members)
+	}
+	want := map[string]int{"e|doctorwho|s1e1|2005": 2, "e|andor|s1e1": 2}
+	if len(got) != len(want) {
+		t.Fatalf("groups = %v; want %v", got, want)
+	}
+	for k, n := range want {
+		if got[k] != n {
+			t.Errorf("groups = %v; want %v", got, want)
+		}
+	}
+}

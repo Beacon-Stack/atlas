@@ -46,6 +46,12 @@ func Ext(name string) string {
 
 // Class returns the class of the file at relPath, its path below the
 // library folder. Only a video can be a sample or an extra.
+//
+// The rules are narrow on purpose, because a title can carry these very
+// words: the series "Extras" and "Trailer Park Boys", the film "The
+// Sample". A folder directly in the library is a title's own folder and
+// never marks its contents as extras; "trailer" counts only at the end of
+// a file name ("Movie-trailer.mkv") and "sample" only at its start or end.
 func Class(relPath string) string {
 	name := filepath.Base(relPath)
 	class, ok := byExt[Ext(name)]
@@ -57,7 +63,8 @@ func Class(relPath string) string {
 	}
 	dir := filepath.Dir(relPath)
 	if dir != "." {
-		for _, part := range strings.Split(dir, string(filepath.Separator)) {
+		parts := strings.Split(dir, string(filepath.Separator))
+		for _, part := range parts[1:] {
 			p := strings.ToLower(part)
 			if sampleFolders[p] {
 				return Sample
@@ -68,29 +75,29 @@ func Class(relPath string) string {
 		}
 	}
 	lower := strings.ToLower(strings.TrimSuffix(name, filepath.Ext(name)))
-	if isWord(lower, "sample") {
+	if endsWithWord(lower, "sample") || startsWithWord(lower, "sample") {
 		return Sample
 	}
-	if isWord(lower, "trailer") {
+	if endsWithWord(lower, "trailer") {
 		return Extra
 	}
 	return Video
 }
 
-// isWord reports whether word appears in s as a whole word, so "sample"
-// matches "movie.sample" and "sample-movie" but not "Resampled".
-func isWord(s, word string) bool {
-	for i := 0; ; {
-		j := strings.Index(s[i:], word)
-		if j < 0 {
-			return false
-		}
-		start, end := i+j, i+j+len(word)
-		if (start == 0 || !isAlnum(s[start-1])) && (end == len(s) || !isAlnum(s[end])) {
-			return true
-		}
-		i = end
+// endsWithWord reports whether s ends with word as a whole word, so
+// "sample" matches "movie.sample" and "sample" but not "resample".
+func endsWithWord(s, word string) bool {
+	if !strings.HasSuffix(s, word) {
+		return false
 	}
+	start := len(s) - len(word)
+	return start == 0 || !isAlnum(s[start-1])
+}
+
+// startsWithWord is endsWithWord for the start: "sample-movie", not
+// "sampled".
+func startsWithWord(s, word string) bool {
+	return strings.HasPrefix(s, word) && (len(s) == len(word) || !isAlnum(s[len(word)]))
 }
 
 func isAlnum(b byte) bool {
