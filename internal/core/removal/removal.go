@@ -81,8 +81,9 @@ const refreshEvery = 15 * time.Second
 
 const maxResponse = 1 << 20
 
-// maxOtherNames is how many other names of one file a request carries.
-const maxOtherNames = 16
+// maxOtherNames is how many other names of one file a request carries;
+// the apps take no more.
+const maxOtherNames = 8
 
 // Service marks files and follows what the apps decide.
 type Service struct {
