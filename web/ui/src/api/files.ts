@@ -91,6 +91,8 @@ export interface Stream {
 
 export interface FileDetail {
   file: MediaFile;
+  /** Other names of this same file inside the libraries of the same app. */
+  linked_paths: string[];
   streams: Stream[];
 }
 

@@ -105,6 +105,16 @@ type OwnerRecord struct {
 	Quality      string `json:"quality"`
 }
 
+type RemovalRequest struct {
+	FileID      string `json:"fileId"`
+	SourceID    string `json:"sourceId"`
+	RemoteID    string `json:"remoteId"`
+	Status      string `json:"status"`
+	Detail      string `json:"detail"`
+	RequestedAt string `json:"requestedAt"`
+	CheckedAt   string `json:"checkedAt"`
+}
+
 type Source struct {
 	ID              string  `json:"id"`
 	PulseServiceID  string  `json:"pulseServiceId"`

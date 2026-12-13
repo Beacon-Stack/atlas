@@ -157,8 +157,9 @@ type fileIDInput struct {
 
 type fileOutput struct {
 	Body struct {
-		File    fileBody     `json:"file"`
-		Streams []streamBody `json:"streams" doc:"Every video, audio and subtitle track, in file order"`
+		File        fileBody     `json:"file"`
+		LinkedPaths []string     `json:"linked_paths" doc:"Other names of this same file on disk (hardlinks) inside the libraries of the same app. A name outside them, such as the download still being shared, is not listed; link_count counts it"`
+		Streams     []streamBody `json:"streams" doc:"Every video, audio and subtitle track, in file order"`
 	}
 }
 
@@ -227,8 +228,13 @@ func RegisterFilesRoutes(api huma.API, deps FilesDeps) {
 		if err != nil {
 			return nil, huma.Error500InternalServerError("could not read the file's tracks")
 		}
+		linked, err := q.ListOtherNamesOfFile(ctx, in.ID)
+		if err != nil {
+			return nil, huma.Error500InternalServerError("could not read the file's other names")
+		}
 		out := &fileOutput{}
 		out.Body.File = toFileBody(f)
+		out.Body.LinkedPaths = append([]string{}, linked...)
 		out.Body.Streams = make([]streamBody, 0, len(streams))
 		for _, st := range streams {
 			out.Body.Streams = append(out.Body.Streams, streamBody{

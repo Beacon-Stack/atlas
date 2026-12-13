@@ -17,6 +17,7 @@ import (
 	v1 "github.com/beacon-stack/atlas/internal/api/v1"
 	"github.com/beacon-stack/atlas/internal/api/ws"
 	"github.com/beacon-stack/atlas/internal/config"
+	"github.com/beacon-stack/atlas/internal/core/removal"
 	"github.com/beacon-stack/atlas/internal/pulse"
 	"github.com/beacon-stack/atlas/internal/version"
 )
@@ -46,6 +47,9 @@ type RouterConfig struct {
 	// Files holds the file inventory and the scanner. Nil registers none
 	// of those endpoints (some tests).
 	Files *v1.FilesDeps
+	// Removal asks the owning apps to review files. Nil registers none
+	// of those endpoints (some tests).
+	Removal *removal.Service
 	// Static serves the embedded web UI for every path no API route
 	// matches. Nil serves no UI (tests).
 	Static http.Handler
@@ -136,6 +140,10 @@ func NewRouter(cfg RouterConfig) http.Handler {
 	if cfg.Files != nil {
 		v1.RegisterFilesRoutes(humaAPI, *cfg.Files)
 		v1.RegisterDuplicatesRoutes(humaAPI, cfg.Files.DB)
+	}
+
+	if cfg.Removal != nil {
+		v1.RegisterRemovalRoutes(humaAPI, cfg.Removal)
 	}
 
 	if cfg.LogSystem != nil {
