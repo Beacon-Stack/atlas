@@ -97,8 +97,12 @@ A person can also mark a file for removal (`internal/core/removal`, the
 button on the file page and on each extra copy of a duplicate). Atlas
 then makes one request to the app that owns the library
 (`POST /api/v1/removal-requests`), and that app shows the file on its
-Review page, checks it again and removes it only when a person confirms
-there. Atlas still touches no file. It records a file as marked only
+Review page, checks it again and moves it to its recycle bin only when a
+person confirms there (`checking` while it moves, then `removed`). Atlas
+still touches no file. A file the app does not track gets no button and
+is refused without asking: the app removes only files it has a record
+of. The lock in `removal.refresh` is never held while an app is asked
+(`TestList_AppThatHangsDoesNotBlockOtherReaders`). It records a file as marked only
 when the app said it took it, and an app that does not answer leaves a
 waiting request as it was (`TestMark_AppThatDoesNotTakeItRecordsNothing`,
 `TestList_FollowsWhatTheAppDecided`). Prism has the endpoint; Pilot does

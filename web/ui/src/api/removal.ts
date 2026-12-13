@@ -7,8 +7,12 @@ export interface RemovalRequest {
   source_id: string;
   /** The app that was asked, as Pulse names it: "prism". */
   app: string;
-  /** pending: waits on the app's review list. removed, dismissed: decided there. */
-  status: "pending" | "removed" | "dismissed";
+  /**
+   * pending: waits on the app's review list. checking: approved there, the
+   * app is moving the file to its recycle bin. removed: it is in that bin.
+   * dismissed: a person kept it.
+   */
+  status: "pending" | "checking" | "removed" | "dismissed";
   /** Why the app last left the file alone. */
   detail?: string;
   requested_at: string;

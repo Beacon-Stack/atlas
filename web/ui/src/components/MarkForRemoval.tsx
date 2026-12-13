@@ -22,9 +22,10 @@ const text = {
 
 /**
  * Marks a file for removal in the app that owns its library. Atlas
- * removes nothing: the app shows the file on its Review page, and it is
- * removed only when a person confirms there. Once marked, this shows
- * what became of the request.
+ * removes nothing: the app shows the file on its Review page, and moves
+ * it to its recycle bin only when a person confirms there. Once marked,
+ * this shows what became of the request. A file the app does not track
+ * gets no button: the app removes only files it has a record of.
  */
 export default function MarkForRemoval({
   file,
@@ -41,7 +42,8 @@ export default function MarkForRemoval({
 }) {
   const requests = useRemovalRequests();
   const mark = useMarkForRemoval();
-  if (!sourceName || file.missing_since) return null;
+  if (!sourceName || file.missing_since || file.owner_state === "untracked")
+    return null;
 
   const app = appName(sourceName);
   const request = requests.data?.requests.find((r) => r.file_id === file.id);
@@ -61,10 +63,18 @@ export default function MarkForRemoval({
       </div>
     );
   }
+  if (request?.status === "checking") {
+    return (
+      <p style={text}>
+        Approved in {app}, which is now moving it to its recycle bin.
+      </p>
+    );
+  }
   if (request?.status === "removed") {
     return (
       <p style={text}>
-        Removed in {app}. The next scan takes it off this list.
+        Removed in {app}. It is in the recycle bin of {app} and can be put
+        back from its Review page. The next scan takes it off this list.
       </p>
     );
   }
@@ -80,7 +90,7 @@ export default function MarkForRemoval({
         type="button"
         style={button}
         disabled={mark.isPending}
-        title={`Atlas removes nothing. ${app} shows the file on its Review page; it is removed only when you confirm there.`}
+        title={`Atlas removes nothing. ${app} shows the file on its Review page; it goes to the recycle bin of ${app} only when you confirm there.`}
         onClick={() =>
           mark.mutate({
             fileId: file.id,

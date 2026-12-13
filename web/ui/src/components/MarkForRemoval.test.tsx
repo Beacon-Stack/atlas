@@ -109,9 +109,19 @@ describe("MarkForRemoval", () => {
     ).toBeInTheDocument();
     first.unmount();
 
+    serve(() => [request({ status: "checking" })]);
+    const moving = show();
+    expect(
+      await screen.findByText(/Approved in Prism, which is now moving it/),
+    ).toBeInTheDocument();
+    expect(screen.queryByRole("button")).not.toBeInTheDocument();
+    moving.unmount();
+
     serve(() => [request({ status: "removed" })]);
     const second = show();
-    expect(await screen.findByText(/Removed in Prism/)).toBeInTheDocument();
+    expect(
+      await screen.findByText(/Removed in Prism\. It is in the recycle bin/),
+    ).toBeInTheDocument();
     second.unmount();
 
     // Kept there: it can be marked again.
@@ -123,8 +133,11 @@ describe("MarkForRemoval", () => {
     expect(screen.getByRole("button")).toBeInTheDocument();
   });
 
-  it("offers nothing for a file that is gone or a library without an app", async () => {
+  it("offers nothing for a file that is gone, a file its app does not track, or a library without an app", async () => {
     serve(() => []);
+    const untracked = show({ file: { ...file, owner_state: "untracked" } });
+    await waitFor(() => expect(untracked.container).toBeEmptyDOMElement());
+    untracked.unmount();
     const gone = show({
       file: { ...file, missing_since: "2026-01-01T00:00:00Z" },
     });

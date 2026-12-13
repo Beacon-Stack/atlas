@@ -35,6 +35,8 @@ type app struct {
 	postBody string
 	status   string // what GET says of request "r1"
 	getCode  int
+	// hold, when set, keeps every GET waiting until it is closed.
+	hold chan struct{}
 }
 
 func newApp(t *testing.T) *app {
@@ -52,6 +54,9 @@ func newApp(t *testing.T) *app {
 			w.WriteHeader(a.postCode)
 			_, _ = io.WriteString(w, a.postBody)
 		case r.Method == http.MethodGet && r.URL.Path == "/api/v1/removal-requests/r1":
+			if a.hold != nil {
+				<-a.hold
+			}
 			w.WriteHeader(a.getCode)
 			_, _ = io.WriteString(w, `{"id":"r1","status":"`+a.status+`","last_error":"the file has changed"}`)
 		default:
@@ -90,6 +95,8 @@ func newEnv(t *testing.T) *env {
 	add("keep", "lib-prism", "/data/movies/Heat (1995)/Heat.mkv", nil)
 	add("gone", "lib-prism", "/data/movies/Gone/Gone.mkv", at)
 	add("episode", "lib-pilot", "/data/tv/The Wire/S01E02.mkv", nil)
+	add("old", "lib-prism", "/data/movies/Old/Old.mkv", nil)
+	e.exec(`UPDATE files SET owner_state = 'untracked' WHERE id = 'old'`)
 
 	e.disc = &fakeDiscoverer{peers: []pulse.Peer{{ID: "pulse-prism", URL: e.app.srv.URL + "/", APIKey: "prism-key"}}}
 	e.svc = New(e.db, e.disc, nil, slog.New(slog.NewTextHandler(io.Discard, nil)))
@@ -170,6 +177,7 @@ func TestMark_RefusesWithoutAskingTheApp(t *testing.T) {
 		"a keeper of another app":           {"copy", "episode", ReasonDuplicateTitle, "library of pilot"},
 		"a duplicate without a keeper":      {"copy", "", ReasonDuplicateTitle, "needs the copy"},
 		"an unknown reason":                 {"copy", "keep", "because", "unknown reason"},
+		"a file its app does not track":     {"old", "", "", "prism does not track this file"},
 	} {
 		_, err := e.svc.Mark(ctx, tc.file, tc.keep, tc.reason)
 		if got := refused(err); !strings.Contains(got, tc.want) {
@@ -194,6 +202,19 @@ func TestMark_AppThatDoesNotTakeItRecordsNothing(t *testing.T) {
 	_, err := e.svc.Mark(ctx, "copy", "", "")
 	if got := refused(err); got != "prism refused: the file has changed since it was marked" {
 		t.Errorf("422: %q (%v)", got, err)
+	}
+
+	// The reason may come in the list of errors instead of the detail.
+	e.app.postBody = `{"title":"Unprocessable Entity","status":422,"errors":[{"message":"Prism does not track this file"}]}`
+	_, err = e.svc.Mark(ctx, "copy", "", "")
+	if got := refused(err); got != "prism refused: Prism does not track this file" {
+		t.Errorf("422 with errors: %q (%v)", got, err)
+	}
+
+	e.app.postCode, e.app.postBody = http.StatusConflict, `{"title":"Conflict","status":409,"detail":"this file is being moved right now; wait for it to finish"}`
+	_, err = e.svc.Mark(ctx, "copy", "", "")
+	if got := refused(err); got != "prism refused: this file is being moved right now; wait for it to finish" {
+		t.Errorf("409: %q (%v)", got, err)
 	}
 
 	e.app.postCode, e.app.postBody = http.StatusNotFound, `{"title":"Not Found","status":404}`
@@ -269,6 +290,20 @@ func TestList_FollowsWhatTheAppDecided(t *testing.T) {
 		t.Errorf("within the wait: %q, %d new requests", got, len(e.app.keys)-before)
 	}
 
+	// Approved: the app is moving the file, and is asked again until it
+	// has. A status Atlas does not know changes nothing.
+	e.now = e.now.Add(time.Minute)
+	e.app.status = "checking"
+	if got := status(); got != "checking|the file has changed" {
+		t.Errorf("approved in the app: %q", got)
+	}
+	e.now = e.now.Add(time.Minute)
+	e.app.status = "something-new"
+	if got := status(); got != "checking|the file has changed" {
+		t.Errorf("unknown status: %q", got)
+	}
+	e.app.status = "removed"
+
 	e.now = e.now.Add(time.Minute)
 	if got := status(); got != "removed|the file has changed" {
 		t.Errorf("removed in the app: %q", got)
@@ -292,4 +327,50 @@ func TestList_RequestTheAppForgotIsDropped(t *testing.T) {
 	if err != nil || len(list) != 0 {
 		t.Errorf("list = %+v, %v; want empty", list, err)
 	}
+}
+
+// An app that hangs holds up only the one caller that asked it: the
+// list stays readable meanwhile.
+func TestList_AppThatHangsDoesNotBlockOtherReaders(t *testing.T) {
+	e := newEnv(t)
+	ctx := context.Background()
+	if _, err := e.svc.Mark(ctx, "copy", "", ""); err != nil {
+		t.Fatal(err)
+	}
+	e.app.hold = make(chan struct{})
+	first := make(chan struct{})
+	go func() {
+		defer close(first)
+		_, _ = e.svc.List(ctx)
+	}()
+	// Wait until the first caller is at the app.
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		e.svc.mu.Lock()
+		busy := e.svc.refreshing
+		e.svc.mu.Unlock()
+		if busy {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the first caller never asked the app")
+		}
+		time.Sleep(time.Millisecond)
+	}
+
+	second := make(chan int, 1)
+	go func() {
+		list, _ := e.svc.List(ctx)
+		second <- len(list)
+	}()
+	select {
+	case n := <-second:
+		if n != 1 {
+			t.Errorf("second reader got %d requests; want 1", n)
+		}
+	case <-time.After(5 * time.Second):
+		t.Error("a second reader waited for the app that hangs")
+	}
+	close(e.app.hold)
+	<-first
 }

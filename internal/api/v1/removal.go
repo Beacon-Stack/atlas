@@ -14,7 +14,7 @@ type removalBody struct {
 	FileID      string `json:"file_id"`
 	SourceID    string `json:"source_id"`
 	App         string `json:"app" doc:"The app that was asked, as Pulse names it"`
-	Status      string `json:"status" enum:"pending,removed,dismissed" doc:"pending: it waits on the app's review list. removed: a person removed the file there. dismissed: a person kept it"`
+	Status      string `json:"status" enum:"pending,checking,removed,dismissed" doc:"pending: it waits on the app's review list. checking: a person approved it and the app is moving the file to its recycle bin. removed: the file is in the app's recycle bin. dismissed: a person kept it"`
 	Detail      string `json:"detail,omitempty" doc:"Why the app last left the file alone"`
 	RequestedAt string `json:"requested_at"`
 	CheckedAt   string `json:"checked_at" doc:"When the app was last asked about it"`
@@ -54,7 +54,7 @@ func RegisterRemovalRoutes(api huma.API, svc *removal.Service) {
 		Method:      http.MethodPost,
 		Path:        "/api/v1/files/{id}/removal-request",
 		Summary:     "Ask the owning app to review a file for removal",
-		Description: "Atlas removes nothing. The app that owns the library (Prism, Pilot) puts the file on its review list, where a person removes or keeps it. 422 says why the file was not taken; 502 means the app could not be asked.",
+		Description: "Atlas removes nothing. The app that owns the library (Prism, Pilot) puts the file on its review list, where a person removes or keeps it. A removed file goes to that app's recycle bin. 422 says why the file was not taken (the app does not track it, among others); 502 means the app could not be asked.",
 		Tags:        []string{"Removal"},
 	}, func(ctx context.Context, in *removalMarkInput) (*removalOutput, error) {
 		r, err := svc.Mark(ctx, in.ID, in.Body.KeepFileID, in.Body.Reason)

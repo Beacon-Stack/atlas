@@ -29,6 +29,7 @@ import (
 // Statuses, as the owning app reports them.
 const (
 	StatusPending   = "pending"
+	StatusChecking  = "checking" // approved; the app checks the file and moves it to its recycle bin
 	StatusRemoved   = "removed"
 	StatusDismissed = "dismissed"
 )
@@ -88,8 +89,11 @@ type Service struct {
 	logger   *slog.Logger
 	now      func() time.Time
 
-	mu        sync.Mutex
-	refreshed time.Time
+	// mu guards the two fields below and nothing else: it is never held
+	// while an app is asked.
+	mu         sync.Mutex
+	refreshed  time.Time
+	refreshing bool
 }
 
 // New builds the service. A nil httpClient uses one with a 15-second
@@ -119,6 +123,11 @@ func (s *Service) Mark(ctx context.Context, fileID, keepFileID, reason string) (
 	}
 	if file.MissingSince != nil {
 		return Request{}, refuse("the last scan did not find this file")
+	}
+	if file.OwnerState == ownerUntracked {
+		// The app removes only files it has a record of. Not asking saves
+		// a refusal; the app checks again in any case.
+		return Request{}, refuse("%s does not track this file, so it does not remove it", src.Name)
 	}
 	body := map[string]any{
 		"path": file.Path, "size_bytes": file.SizeBytes, "modified_at_ns": file.MtimeNs,
@@ -165,7 +174,7 @@ func (s *Service) Mark(ctx context.Context, fileID, keepFileID, reason string) (
 	}
 	switch {
 	case status == http.StatusOK || status == http.StatusCreated:
-	case status == http.StatusUnprocessableEntity || status == http.StatusBadRequest:
+	case status == http.StatusUnprocessableEntity || status == http.StatusBadRequest || status == http.StatusConflict:
 		return Request{}, refuse("%s refused: %s", src.Name, detail)
 	case status == http.StatusNotFound || status == http.StatusMethodNotAllowed:
 		return Request{}, refuse("this version of %s cannot take removal requests", src.Name)
@@ -175,7 +184,7 @@ func (s *Service) Mark(ctx context.Context, fileID, keepFileID, reason string) (
 	if got.ID == "" {
 		return Request{}, &UnreachableError{Reason: src.Name + " gave an answer Atlas could not read"}
 	}
-	if got.Status == "" {
+	if !knownStatus(got.Status) {
 		got.Status = StatusPending
 	}
 	now := s.now().UTC().Format(time.RFC3339)
@@ -215,22 +224,32 @@ func (s *Service) List(ctx context.Context) ([]Request, error) {
 }
 
 func (s *Service) refresh(ctx context.Context) {
+	// Only one caller asks the apps, and the lock is let go before it
+	// does: an app that hangs must not hold up every reader of the list.
 	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.now().Sub(s.refreshed) < refreshEvery {
+	if s.refreshing || s.now().Sub(s.refreshed) < refreshEvery {
+		s.mu.Unlock()
 		return
 	}
+	s.refreshing = true
+	s.mu.Unlock()
+	defer func() {
+		s.mu.Lock()
+		s.refreshing = false
+		s.refreshed = s.now()
+		s.mu.Unlock()
+	}()
+
 	rows, err := s.q.ListRemovalRequests(ctx)
 	if err != nil {
 		return
 	}
 	var waiting []dbgen.RemovalRequest
 	for _, r := range rows {
-		if r.Status == StatusPending {
+		if r.Status == StatusPending || r.Status == StatusChecking {
 			waiting = append(waiting, r)
 		}
 	}
-	s.refreshed = s.now()
 	if len(waiting) == 0 {
 		return
 	}
@@ -262,13 +281,26 @@ func (s *Service) refresh(ctx context.Context) {
 		}
 		at := s.now().UTC().Format(time.RFC3339)
 		switch {
-		case status == http.StatusOK && got.Status != "":
+		case status == http.StatusOK && knownStatus(got.Status):
 			_ = s.q.SetRemovalRequestStatus(ctx, dbgen.SetRemovalRequestStatusParams{Status: got.Status, Detail: got.LastError, CheckedAt: at, FileID: r.FileID})
 		case status == http.StatusNotFound:
 			// The app no longer knows the request: nothing waits there.
 			_ = s.q.DeleteRemovalRequest(ctx, r.FileID)
 		}
 	}
+}
+
+// ownerUntracked is files.owner_state for a file its app has no record of.
+const ownerUntracked = "untracked"
+
+// knownStatus reports whether status is one Atlas stores. An app newer
+// than Atlas may answer with another; the row then stays as it was.
+func knownStatus(status string) bool {
+	switch status {
+	case StatusPending, StatusChecking, StatusRemoved, StatusDismissed:
+		return true
+	}
+	return false
 }
 
 func (s *Service) fileAndSource(ctx context.Context, fileID string) (dbgen.File, dbgen.Source, error) {
@@ -332,9 +364,15 @@ func (s *Service) call(ctx context.Context, method string, peer pulse.Peer, path
 		var problem struct {
 			Detail string `json:"detail"`
 			Title  string `json:"title"`
+			Errors []struct {
+				Message string `json:"message"`
+			} `json:"errors"`
 		}
 		_ = json.Unmarshal(raw, &problem)
 		detail = problem.Detail
+		if detail == "" && len(problem.Errors) > 0 {
+			detail = problem.Errors[0].Message
+		}
 		if detail == "" {
 			detail = problem.Title
 		}
