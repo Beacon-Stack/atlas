@@ -32,6 +32,7 @@ export default function MarkForRemoval({
   sourceName,
   keep,
   reason,
+  linkedPaths = [],
 }: {
   file: MediaFile;
   /** The owning app, as Pulse names it. Without one there is no button. */
@@ -39,6 +40,8 @@ export default function MarkForRemoval({
   /** The copy that is kept, when the file is a duplicate. */
   keep?: MediaFile;
   reason?: "duplicate_title" | "duplicate_identical";
+  /** Other names of this same file inside the libraries; they go with it. */
+  linkedPaths?: string[];
 }) {
   const requests = useRemovalRequests();
   const mark = useMarkForRemoval();
@@ -47,6 +50,9 @@ export default function MarkForRemoval({
 
   const app = appName(sourceName);
   const request = requests.data?.requests.find((r) => r.file_id === file.id);
+  // A name Atlas does not see is outside the libraries: nearly always the
+  // download, still being shared.
+  const linkedOutside = file.link_count > 1 + linkedPaths.length;
 
   if (request?.status === "pending") {
     return (
@@ -101,6 +107,23 @@ export default function MarkForRemoval({
       >
         Mark for removal in {app}
       </button>
+      {linkedPaths.length > 0 && (
+        <p
+          style={{ ...text, marginTop: 6 }}
+          title={linkedPaths.join("\n")}
+        >
+          {linkedPaths.length === 1
+            ? "This file has one other name in the library. It is removed with it."
+            : `This file has ${linkedPaths.length} other names in the library. They are removed with it.`}
+        </p>
+      )}
+      {linkedOutside && (
+        <p style={{ ...text, marginTop: 6 }}>
+          This file has another name outside the library, usually the
+          download still being seeded. Removing it here frees no space
+          until that one is gone too.
+        </p>
+      )}
       {mark.error && (
         <p role="alert" style={{ ...text, marginTop: 6, color: "var(--color-danger)" }}>
           Not marked:{" "}

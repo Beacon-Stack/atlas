@@ -81,6 +81,9 @@ const refreshEvery = 15 * time.Second
 
 const maxResponse = 1 << 20
 
+// maxOtherNames is how many other names of one file a request carries.
+const maxOtherNames = 16
+
 // Service marks files and follows what the apps decide.
 type Service struct {
 	q        *dbgen.Queries
@@ -157,6 +160,20 @@ func (s *Service) Mark(ctx context.Context, fileID, keepFileID, reason string) (
 		body["keep_path"] = keep.Path
 	} else if reason != "" && reason != ReasonOther {
 		return Request{}, refuse("a duplicate needs the copy that is kept")
+	}
+
+	// Other names of this same file inside the app's libraries go with
+	// it: leaving one behind would keep the file. The app checks that
+	// each really is the same file before it removes any.
+	others, err := s.q.ListOtherNamesOfFile(ctx, fileID)
+	if err != nil {
+		return Request{}, fmt.Errorf("reading the file's other names: %w", err)
+	}
+	if len(others) > maxOtherNames {
+		return Request{}, refuse("this file has %d other names in the library, more than can be removed in one request", len(others))
+	}
+	if len(others) > 0 {
+		body["also_paths"] = others
 	}
 
 	peer, err := s.peer(ctx, src)

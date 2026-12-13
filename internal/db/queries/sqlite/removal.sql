@@ -16,3 +16,14 @@ DELETE FROM removal_requests WHERE file_id = ?;
 
 -- name: GetSource :one
 SELECT * FROM sources WHERE id = ?;
+
+-- name: ListOtherNamesOfFile :many
+-- Other names (hard links) of one file inside the libraries of the same
+-- app: same inode and size, both with more than one name on disk.
+SELECT o.path
+FROM files f
+JOIN libraries fl ON fl.id = f.library_id
+JOIN files o ON o.inode = f.inode AND o.size_bytes = f.size_bytes AND o.id <> f.id
+JOIN libraries ol ON ol.id = o.library_id AND ol.source_id = fl.source_id
+WHERE f.id = ? AND f.inode <> 0 AND f.nlink > 1 AND o.nlink > 1 AND o.missing_since IS NULL
+ORDER BY o.path;

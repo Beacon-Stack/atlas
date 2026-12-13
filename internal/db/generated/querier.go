@@ -40,6 +40,9 @@ type Querier interface {
 	ListFilesToProbe(ctx context.Context, arg ListFilesToProbeParams) ([]ListFilesToProbeRow, error)
 	ListLibraries(ctx context.Context) ([]Library, error)
 	ListLibrariesBySource(ctx context.Context, sourceID string) ([]Library, error)
+	// Other names (hard links) of one file inside the libraries of the same
+	// app: same inode and size, both with more than one name on disk.
+	ListOtherNamesOfFile(ctx context.Context, id string) ([]string, error)
 	ListRemovalRequests(ctx context.Context) ([]RemovalRequest, error)
 	ListSources(ctx context.Context) ([]Source, error)
 	ListStreamsByFile(ctx context.Context, fileID string) ([]Stream, error)

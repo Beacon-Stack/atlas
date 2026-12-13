@@ -17,7 +17,6 @@ named "Review".
 
 - [ ] **Click through both UIs in a browser** — the path was run end to end through the APIs only (Atlas marks, a real Prism lists and removes, Atlas shows "removed"). The button in Atlas and the Review page in Prism are covered by tests, not by hand.
 - [ ] **Pilot: the same feature** — table, `internal/core/removal`, the five endpoints and the Review page, copied from Prism. Branch from `origin/main`: the local Pilot checkout was on `fix/auth-hardening`, far behind. Pilot deletes through `DELETE /api/v1/episodefiles/{id}` and has a recycle bin (`recycle_bin.go`); a removed file goes there (decided 2026-12-13). After Prism's is merged. Until this ships, Atlas answers "this version of pilot cannot take removal requests".
-- [ ] **Hard links (not decided)** — a duplicate member with several names (`linked_paths`) is sent as one path. The app removes that one name, which frees no space while the others remain.
 
 ## From the review of 2026-12-10, not fixed
 

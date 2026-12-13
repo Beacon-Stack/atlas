@@ -372,7 +372,11 @@ export default function FileDetailPage() {
           gap: 12,
         }}
       >
-        <MarkForRemoval file={f} sourceName={library?.source_name} />
+        <MarkForRemoval
+          file={f}
+          sourceName={library?.source_name}
+          linkedPaths={detail.data?.linked_paths}
+        />
         <RemovalHelp
           label="How to remove this file"
           removal={fileRemoval(f, library?.source_name)}

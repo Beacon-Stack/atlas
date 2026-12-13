@@ -154,6 +154,7 @@ function MemberRow({
             <MarkForRemoval
               file={f}
               sourceName={library?.source_name}
+              linkedPaths={member.linked_paths}
               keep={keeper}
               reason={
                 kind === "identical" ? "duplicate_identical" : "duplicate_title"

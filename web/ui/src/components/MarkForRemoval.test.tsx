@@ -133,6 +133,38 @@ describe("MarkForRemoval", () => {
     expect(screen.getByRole("button")).toBeInTheDocument();
   });
 
+  it("says what removing a file with several names does", async () => {
+    serve(() => []);
+    // Two names in the library and one more outside it.
+    const both = show({
+      file: { ...file, link_count: 3 },
+      linkedPaths: ["/data/movies/Other/heat.mkv"],
+    });
+    expect(
+      await screen.findByText(/one other name in the library\. It is removed with it/),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText(/another name outside the library/),
+    ).toBeInTheDocument();
+    both.unmount();
+
+    // Both names are in the library: nothing is left outside.
+    const inside = show({
+      file: { ...file, link_count: 2 },
+      linkedPaths: ["/data/movies/Other/heat.mkv"],
+    });
+    await screen.findByRole("button");
+    expect(
+      screen.queryByText(/another name outside the library/),
+    ).not.toBeInTheDocument();
+    inside.unmount();
+
+    // One name: no note at all.
+    show({ file: { ...file, link_count: 1 } });
+    await screen.findByRole("button");
+    expect(screen.queryByText(/other name/)).not.toBeInTheDocument();
+  });
+
   it("offers nothing for a file that is gone, a file its app does not track, or a library without an app", async () => {
     serve(() => []);
     const untracked = show({ file: { ...file, owner_state: "untracked" } });

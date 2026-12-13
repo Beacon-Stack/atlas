@@ -374,3 +374,29 @@ func TestList_AppThatHangsDoesNotBlockOtherReaders(t *testing.T) {
 	close(e.app.hold)
 	<-first
 }
+
+// Other names of the same file inside the app's libraries are sent with
+// it; a name in another app's library, a missing one, or another file
+// that happens to share the size is not.
+func TestMark_SendsTheFilesOtherNames(t *testing.T) {
+	e := newEnv(t)
+	ctx := context.Background()
+	e.exec(`UPDATE files SET inode = 7, nlink = 4 WHERE id IN ('copy', 'keep', 'gone', 'episode')`)
+	e.exec(`UPDATE files SET inode = 8, nlink = 2 WHERE id = 'old'`)
+	if _, err := e.svc.Mark(ctx, "copy", "", ""); err != nil {
+		t.Fatal(err)
+	}
+	got, _ := e.app.posts[0]["also_paths"].([]any)
+	if len(got) != 1 || got[0] != "/data/movies/Heat (1995)/Heat.mkv" {
+		t.Errorf("also_paths = %v; want only the other name in prism's library", e.app.posts[0]["also_paths"])
+	}
+
+	// A file with one name sends none.
+	e.exec(`UPDATE files SET inode = 9, nlink = 1 WHERE id = 'copy'`)
+	if _, err := e.svc.Mark(ctx, "copy", "", ""); err != nil {
+		t.Fatal(err)
+	}
+	if _, sent := e.app.posts[1]["also_paths"]; sent {
+		t.Errorf("also_paths sent for a file with one name: %v", e.app.posts[1]["also_paths"])
+	}
+}
