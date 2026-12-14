@@ -1,6 +1,7 @@
 package pulse
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"io"
@@ -9,6 +10,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -276,5 +278,69 @@ func TestManager_CloseDuringRegistration(t *testing.T) {
 	waitDone(t, m)
 	if m.Integration() != nil {
 		t.Fatal("Integration() must stay nil when Close ran before registration finished")
+	}
+}
+
+// Pilot and Prism are found only here. An app is asked for its libraries
+// by the kind its capability names, and one Atlas could not ask (no
+// address, no key, no content capability) is left out.
+func TestManager_MediaManagers(t *testing.T) {
+	services := []sdk.Service{
+		{ID: "p1", Name: "pilot", Type: MediaManagerType, APIURL: "http://pilot:8383", APIKey: "pilot-key", Status: "online", Capabilities: []string{"supports_torrent", "content:tv"}},
+		{ID: "p2", Name: "prism", Type: MediaManagerType, APIURL: "http://prism:8282", APIKey: "prism-key", Status: "offline", Capabilities: []string{"content:movies"}},
+		{ID: "p3", Name: "no-key", Type: MediaManagerType, APIURL: "http://x", Capabilities: []string{"content:tv"}},
+		{ID: "p4", Name: "no-address", Type: MediaManagerType, APIKey: "k", Capabilities: []string{"content:movies"}},
+		{ID: "p5", Name: "no-content", Type: MediaManagerType, APIURL: "http://y", APIKey: "k", Capabilities: []string{"supports_torrent"}},
+	}
+	fake := &fakePulse{}
+	mux := http.NewServeMux()
+	mux.Handle("/", fake.handler())
+	var askedType, askedKey string
+	fail := false
+	mux.HandleFunc("GET /api/v1/services/discover", func(w http.ResponseWriter, r *http.Request) {
+		askedType, askedKey = r.URL.Query().Get("type"), r.Header.Get("X-Api-Key")
+		if fail {
+			http.Error(w, "down", http.StatusInternalServerError)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(services)
+	})
+	srv := httptest.NewServer(mux)
+	defer srv.Close()
+
+	m := Start(config.PulseConfig{URL: srv.URL, APIKey: "pulse-key"}, "127.0.0.1", 8888, "k", discardLogger())
+	waitDone(t, m)
+	defer m.Close()
+
+	got, err := m.MediaManagers(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []Peer{
+		{ID: "p1", Name: "pilot", Kind: "tv", URL: "http://pilot:8383", APIKey: "pilot-key", Status: "online"},
+		{ID: "p2", Name: "prism", Kind: "movies", URL: "http://prism:8282", APIKey: "prism-key", Status: "offline"},
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("peers = %+v\nwant    %+v", got, want)
+	}
+	if askedType != MediaManagerType || askedKey != "pulse-key" {
+		t.Errorf("asked Pulse for type %q with key %q; want %q with the Pulse key", askedType, askedKey, MediaManagerType)
+	}
+
+	// Pulse failing is an error, never an empty list: the caller keeps
+	// what it knew.
+	fail = true
+	if got, err := m.MediaManagers(context.Background()); err == nil {
+		t.Errorf("Pulse answered 500: peers = %+v, no error", got)
+	}
+}
+
+func TestManager_MediaManagersWhileNotConnected(t *testing.T) {
+	m := Start(config.PulseConfig{}, "127.0.0.1", 8888, "k", discardLogger())
+	waitDone(t, m)
+	defer m.Close()
+	if _, err := m.MediaManagers(context.Background()); !errors.Is(err, ErrNotConnected) {
+		t.Errorf("err = %v; want ErrNotConnected", err)
 	}
 }

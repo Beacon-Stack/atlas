@@ -5,10 +5,12 @@ import (
 	"database/sql"
 	"fmt"
 	"io"
+	"io/fs"
 	"log/slog"
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -449,5 +451,140 @@ func TestScan_ClassIsCorrectedWhenTheRulesChange(t *testing.T) {
 	}
 	if f.ProbeState != "ok" || f.SampleHash != "h" {
 		t.Errorf("probe_state = %q, sample_hash = %q; a new class must not throw away what was read", f.ProbeState, f.SampleHash)
+	}
+}
+
+// Where "a large part of the library is gone" begins: more than a fifth
+// of at least ten files. At the line and below it the files are marked;
+// a small library is always believed.
+func TestScan_MassDisappearanceBoundaries(t *testing.T) {
+	for _, tc := range []struct {
+		files, gone int
+		held        bool
+	}{
+		{10, 2, false}, // exactly a fifth
+		{10, 3, true},
+		{15, 3, false}, // exactly a fifth
+		{15, 4, true},
+		{9, 5, false}, // fewer than ten files
+	} {
+		t.Run(fmt.Sprintf("%d of %d", tc.gone, tc.files), func(t *testing.T) {
+			e := newEnv(t, tc.files)
+			e.scan()
+			for i := range tc.gone {
+				if err := os.RemoveAll(filepath.Join(e.lib, fmt.Sprintf("Movie %02d (2020)", i))); err != nil {
+					t.Fatal(err)
+				}
+			}
+			e.scan()
+			want := tc.gone
+			if tc.held {
+				want = 0
+			}
+			if n := e.missing(); n != want {
+				t.Errorf("%d files marked missing; want %d", n, want)
+			}
+			if msg := e.library().LastScanError; (msg != "") != tc.held {
+				t.Errorf("scan error = %q; held back = %v", msg, tc.held)
+			}
+		})
+	}
+}
+
+// A share that goes offline half-way does not fail: the listing just
+// stops. What was listed before that is not a full picture and must not
+// be stored.
+func TestScan_WalkThatStallsRecordsNothing(t *testing.T) {
+	e := newEnv(t, 12)
+	e.scan()
+	before := e.library()
+
+	// The disk answers for the first few entries, then hangs: far longer
+	// than the scan waits, but not for ever, so a scan that does wait
+	// fails this test instead of blocking it.
+	hang := make(chan struct{})
+	walkDir = func(root string, fn fs.WalkDirFunc) error {
+		n := 0
+		return filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
+			if n++; n > 6 {
+				select {
+				case <-hang:
+				case <-time.After(5 * time.Second):
+				}
+				return fs.SkipAll
+			}
+			return fn(path, d, err)
+		})
+	}
+	t.Cleanup(func() {
+		close(hang)
+		walkDir = filepath.WalkDir
+	})
+	e.s.stall = 50 * time.Millisecond
+
+	e.scan()
+	e.scan()
+	if n := len(e.rows()); n != 12 {
+		t.Fatalf("rows = %d; want all 12 kept", n)
+	}
+	if n := e.missing(); n != 0 {
+		t.Fatalf("%d files marked missing; want none", n)
+	}
+	l := e.library()
+	if !strings.Contains(l.LastScanError, "stopped answering") {
+		t.Errorf("scan error = %q; want it to say the folder stopped answering", l.LastScanError)
+	}
+	if l.FileCount != before.FileCount || l.TotalBytes != before.TotalBytes {
+		t.Errorf("library totals = %d files, %d bytes; want them as they were (%d, %d)",
+			l.FileCount, l.TotalBytes, before.FileCount, before.TotalBytes)
+	}
+}
+
+// A read from a dead share blocks for ever. The fingerprint of one file
+// gives up after the limit, and the stage stops there: every further
+// file would leave another blocked read behind.
+func TestFingerprint_FileThatDoesNotAnswerStopsTheStage(t *testing.T) {
+	// Opening a named pipe nobody writes to blocks like a dead share.
+	pipe := filepath.Join(t.TempDir(), "dead.mkv")
+	if err := syscall.Mkfifo(pipe, 0o644); err != nil {
+		t.Skip("no named pipes here:", err)
+	}
+	t.Cleanup(func() {
+		// Let the read that was left behind finish.
+		if w, err := os.OpenFile(pipe, os.O_WRONLY|syscall.O_NONBLOCK, 0); err == nil {
+			_ = w.Close()
+		}
+	})
+	if _, err := sampleWithin(context.Background(), pipe, 50*time.Millisecond); err != errSlow {
+		t.Fatalf("sampleWithin = %v; want errSlow", err)
+	}
+
+	e := newEnv(t, 3)
+	ctx := context.Background()
+	if _, err := e.s.scanLibrary(ctx, e.library()); err != nil {
+		t.Fatal(err)
+	}
+	// The first video to be fingerprinted now hangs.
+	first := filepath.Join(e.lib, "Movie 00 (2020)", "Movie 00.mkv")
+	if err := os.Remove(first); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(pipe, first); err != nil {
+		t.Fatal(err)
+	}
+	e.s.stall = 50 * time.Millisecond
+	done, err := e.s.fingerprintLibrary(ctx, e.library())
+	if err == nil || !strings.Contains(err.Error(), "did not answer in time") {
+		t.Fatalf("fingerprintLibrary = %d, %v; want it to stop at the file that did not answer", done, err)
+	}
+	var hashed int
+	if err := e.db.QueryRow(`SELECT COUNT(*) FROM files WHERE sample_hash <> ''`).Scan(&hashed); err != nil {
+		t.Fatal(err)
+	}
+	if hashed != done {
+		t.Errorf("%d files have a fingerprint but the stage reported %d", hashed, done)
+	}
+	if hashed == 3 {
+		t.Error("the stage went on past the file that did not answer")
 	}
 }

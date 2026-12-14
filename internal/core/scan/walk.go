@@ -43,6 +43,10 @@ func why(err error) string {
 // errStalled is returned when the disk stopped answering mid-walk.
 var errStalled = errors.New("the folder stopped answering; its share may be offline")
 
+// walkDir lists a folder tree. A test puts a disk that stops answering
+// in its place.
+var walkDir = filepath.WalkDir
+
 // walk lists every regular file under root. Symlinks are not followed
 // and not recorded: a link is another name, not another file, and one
 // that points at its own parent would never end. Folders in exclude,
@@ -85,7 +89,7 @@ func walk(ctx context.Context, root, libRoot string, exclude []string, stall tim
 			blindSeen[rel] = true
 			blind = append(blind, unreadable{relPath: rel, detail: why(cause)})
 		}
-		err := filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
+		err := walkDir(root, func(path string, d fs.DirEntry, err error) error {
 			last.Store(time.Now().UnixNano())
 			if ctxErr := ctx.Err(); ctxErr != nil {
 				return ctxErr
