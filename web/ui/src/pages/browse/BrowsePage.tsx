@@ -1,5 +1,5 @@
 import { useEffect, useState, type CSSProperties } from "react";
-import { Link } from "react-router-dom";
+import { Link, useSearchParams } from "react-router-dom";
 import { useRowLink } from "@/lib/rowLink";
 import PageHeader from "@beacon-shared/PageHeader";
 import TableScroll from "@beacon-shared/TableScroll";
@@ -224,12 +224,18 @@ function withCount(label: string, f: Facet): string {
 export default function BrowsePage() {
   const libraries = useLibraries();
   const facets = useFacets();
-  const [libraryId, setLibraryId] = useState("");
-  const [fileClass, setFileClass] = useState<FileClass | "">("");
-  const [resolution, setResolution] = useState("");
-  const [videoCodec, setVideoCodec] = useState("");
-  const [hdr, setHdr] = useState("");
-  const [owner, setOwner] = useState("");
+  // A link from another page (a bar of a report) arrives with filters in
+  // the address; they set where the page starts.
+  const [params] = useSearchParams();
+  const start = (name: string) => params.get(name) ?? "";
+  const [libraryId, setLibraryId] = useState(start("library_id"));
+  const [fileClass, setFileClass] = useState<FileClass | "">(
+    start("class") in classLabel ? (start("class") as FileClass) : "",
+  );
+  const [resolution, setResolution] = useState(start("resolution"));
+  const [videoCodec, setVideoCodec] = useState(start("video_codec"));
+  const [hdr, setHdr] = useState(start("hdr"));
+  const [owner, setOwner] = useState(start("owner"));
   const [sortKey, setSortKey] = useState("path:asc");
   const [typed, setTyped] = useState("");
   const [query, setQuery] = useState("");

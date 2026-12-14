@@ -9,9 +9,10 @@ The design and build order are in the workspace plan `plans/atlas.md`
 of libraries read from Pilot and Prism, the file scan, track details
 read with ffprobe, matching of files to Pilot/Prism records, the
 Browse and file detail pages, and a duplicates report (same title,
-identical files). Atlas removes nothing; it shows the command to run by
-hand, and can ask the owning app to review a file for removal. No
-re-packaged-copy detection, findings or actions yet.
+identical files) and a space report (the Reports page). Atlas removes
+nothing; it shows the command to run by hand, and can ask the owning app
+to review a file for removal. No re-packaged-copy detection, findings or
+actions yet.
 
 ## Layout
 
@@ -31,6 +32,7 @@ Standard Beacon Go app layout, copied from Morse:
 - `internal/core/nameparse/`: title, year, episode, cut and part from a file name; the key that groups files of one title
 - `internal/core/fingerprint/`: the sampled hash of a file (size plus three 1 MiB samples)
 - `internal/core/duplicates/`: title keys, duplicate groups, the suggested keeper
+- `internal/core/reports/`: where the disk space goes: files and bytes by library, class, resolution, codec and so on
 - `internal/core/removal/`: asks the owning app to review a file for removal; removes nothing
 - `internal/core/classify/`: file class from its name (video, sample, subtitle, ...) and folders a scan skips
 - `internal/core/browse/`: the one hand-built SQL query, for the filtered and paged file list
@@ -235,6 +237,22 @@ HDR10: its marker is in the frames, which are not read.
 `internal/core/browse` builds SQL by hand. Column names and sort
 directions come only from its fixed lists; values are always parameters
 (`TestList_RejectsBadInput`).
+
+## The space report counts a file once
+
+`internal/core/reports` reads every file row and adds them up in Go (one
+query that did it all in SQL took seconds on 200,000 files). Files the
+last scan did not find are left out. Several names of one file (hard
+links) hold its bytes once, so only the name that sorts first is
+counted, and the page says how many names were left out
+(`TestSpaceReport_HardLinksAreCountedOnce`). A video that was not read
+is listed as not known, never guessed. `files.atmos` means some track
+has Atmos, so the report calls the main track Atmos only when its codec
+can carry it (TrueHD, E-AC-3).
+
+The bars on the Reports page link to Browse, which starts from the
+filters in its address (`library_id`, `class`, `resolution`,
+`video_codec`, `hdr`, `owner`).
 
 ## Libraries are assumed not to overlap
 

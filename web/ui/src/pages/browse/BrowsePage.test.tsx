@@ -70,6 +70,7 @@ const facets = {
 function renderWith(
   pages: (url: string) => FilesPage,
   libraries: Library[] = [library],
+  address = "/",
 ) {
   const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
     const url = String(input);
@@ -86,7 +87,7 @@ function renderWith(
   });
   render(
     <QueryClientProvider client={client}>
-      <MemoryRouter>
+      <MemoryRouter initialEntries={[address]}>
         <BrowsePage />
       </MemoryRouter>
     </QueryClientProvider>,
@@ -291,6 +292,23 @@ describe("BrowsePage", () => {
       expect(
         fileRequests(fetchMock).some((u) => u.includes("owner=untracked")),
       ).toBe(true),
+    );
+  });
+
+  it("starts from the filters in the address, as a link from a report sets them", async () => {
+    const fetchMock = renderWith(
+      () => ({ files: [], total: 0, total_bytes: 0 }),
+      [library],
+      "/browse?library_id=l1&resolution=1080p&hdr=none&class=nonsense",
+    );
+    await waitFor(() => expect(fileRequests(fetchMock).length).toBe(1));
+    const url = fileRequests(fetchMock)[0];
+    expect(url).toContain("library_id=l1");
+    expect(url).toContain("resolution=1080p");
+    expect(url).toContain("hdr=none");
+    expect(url).not.toContain("class=");
+    await waitFor(() =>
+      expect(screen.getByLabelText("Resolution")).toHaveValue("1080p"),
     );
   });
 

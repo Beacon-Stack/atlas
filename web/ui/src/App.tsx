@@ -11,6 +11,7 @@ import BrowsePage from "@/pages/browse/BrowsePage";
 import DuplicatesPage from "@/pages/duplicates/DuplicatesPage";
 import FileDetailPage from "@/pages/browse/FileDetailPage";
 import LibrariesPage from "@/pages/libraries/LibrariesPage";
+import ReportsPage from "@/pages/reports/ReportsPage";
 import LoginPage from "@/pages/login/LoginPage";
 import SecurityPage from "@/pages/settings/security/SecurityPage";
 import SystemPage from "@/pages/settings/system/SystemPage";
@@ -43,16 +44,7 @@ export default function App() {
                     />
                   }
                 />
-                <Route
-                  path="reports"
-                  element={
-                    <ComingSoonPage
-                      title="Reports"
-                      description="Where the space goes."
-                      detail="This page will chart disk use by library, resolution, codec and audio format."
-                    />
-                  }
-                />
+                <Route path="reports" element={<ReportsPage />} />
                 <Route path="settings/security" element={<SecurityPage />} />
                 <Route path="settings/system" element={<SystemPage />} />
                 <Route path="settings/system/logs" element={<LogsPage />} />

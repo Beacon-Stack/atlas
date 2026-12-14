@@ -35,6 +35,9 @@ type Querier interface {
 	ListDuplicateIgnores(ctx context.Context) ([]ListDuplicateIgnoresRow, error)
 	ListFileStatsByLibrary(ctx context.Context, libraryID string) ([]ListFileStatsByLibraryRow, error)
 	ListFilesForKeys(ctx context.Context) ([]ListFilesForKeysRow, error)
+	// What the space report adds up: every file the last scan found, in one
+	// library or (with an empty id) in all.
+	ListFilesForSpaceReport(ctx context.Context, libraryID interface{}) ([]ListFilesForSpaceReportRow, error)
 	ListFilesToFingerprint(ctx context.Context, libraryID string) ([]ListFilesToFingerprintRow, error)
 	// Videos not read yet, and ones that failed before sqlc.arg(retry_before).
 	ListFilesToProbe(ctx context.Context, arg ListFilesToProbeParams) ([]ListFilesToProbeRow, error)
