@@ -385,3 +385,48 @@ func TestSync_SuddenDropIsHeldBackOnce(t *testing.T) {
 		t.Errorf("records_error = %q; want none once the list is accepted", msg)
 	}
 }
+
+// Where a sudden drop begins: fewer than half of at least ten tracked
+// files left. Exactly half is applied, and so is any loss in a source
+// that tracked fewer than ten.
+func TestSync_SuddenDropBoundaries(t *testing.T) {
+	for _, tc := range []struct {
+		before, after int
+		held          bool
+	}{
+		{12, 6, false}, // exactly half
+		{12, 5, true},
+		{10, 4, true}, // the fewest files the rule covers
+		{10, 5, false},
+		{9, 0, false}, // fewer than ten tracked
+	} {
+		t.Run(fmt.Sprintf("%d to %d", tc.before, tc.after), func(t *testing.T) {
+			e := newEnv(t)
+			var recs []Record
+			var last string
+			for i := range tc.before {
+				last = fmt.Sprintf("/data/movies/M%02d/M%02d.mkv", i, i)
+				if _, err := e.db.Exec(`INSERT INTO files (id, library_id, path, rel_path, dir, name, ext, class, size_bytes, mtime_ns, first_seen_at, last_seen_at)
+				      VALUES (?, 'lib-prism', ?, ?, '/', ?, '.mkv', 'video', 1, 0, 'x', 'x')`, last, last, last, last); err != nil {
+					t.Fatal(err)
+				}
+				recs = append(recs, Record{FileID: fmt.Sprintf("f%d", i), Path: last, TitleID: "m", Title: "M", Year: 2000})
+			}
+			e.list.records["http://prism"] = recs
+			ctx := context.Background()
+			e.svc.Sync(ctx)
+			e.check(map[string]string{last: "tracked|M"})
+
+			e.list.records["http://prism"] = recs[:tc.after]
+			e.svc.Sync(ctx)
+			want := "untracked|"
+			if tc.held {
+				want = "tracked|M"
+			}
+			e.check(map[string]string{last: want})
+			if msg := e.recordsError("prism"); (msg != "") != tc.held {
+				t.Errorf("records_error = %q; held back = %v", msg, tc.held)
+			}
+		})
+	}
+}

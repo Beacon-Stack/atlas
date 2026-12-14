@@ -140,9 +140,12 @@ A share that is not mounted, or stops answering half-way, looks exactly
 like a library whose files were all deleted. In `internal/core/scan`:
 
 - A library is walked only if its folder checks out as ok at that moment.
-- A walk that finds no files, or stalls, records nothing.
+- A walk that finds no files, or stalls, records nothing
+  (`TestScan_WalkThatStallsRecordsNothing`; `walkDir` in `walk.go` is
+  there so that test can make the disk hang).
 - When more than a fifth of a library's known files (and at least 10) are
-  not found, none is marked missing and the library shows why.
+  not found, none is marked missing and the library shows why
+  (`TestScan_MassDisappearanceBoundaries` pins where that begins).
 - A file not found is first marked `missing_since`; its row is removed
   only when the next scan does not find it either.
 - Symlinks are not followed or recorded, and nothing under
@@ -195,8 +198,8 @@ on untracked files, so a wrong `untracked` is dangerous.
 - A list that would leave fewer than half of a source's tracked files
   tracked (when it had at least 10) is held back once, and accepted when
   the next fetch says the same (`sources.records_held`,
-  `TestSync_SuddenDropIsHeldBackOnce`). An app answering from a reset
-  database looks like this.
+  `TestSync_SuddenDropIsHeldBackOnce`, `TestSync_SuddenDropBoundaries`).
+  An app answering from a reset database looks like this.
 
 Matching is by exact path, which works because every app mounts the media
 at the same path. The fetch uses the apps' per-title endpoints (one
@@ -284,3 +287,8 @@ work before the transaction begins.
   capability. Pulse assigns indexers to any service that declares one, and
   Hail takes such a service for Pilot or Prism.
   `TestNew_RegistersAsLibraryManager` pins the payload.
+
+- **Finding Pilot and Prism** (`pulse.Manager.MediaManagers`): services of
+  type `media-manager`; `content:tv` is Pilot's kind, `content:movies`
+  Prism's, and one without an address or a key is left out
+  (`TestManager_MediaManagers`).
