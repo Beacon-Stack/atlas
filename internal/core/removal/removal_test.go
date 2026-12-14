@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
@@ -398,5 +399,50 @@ func TestMark_SendsTheFilesOtherNames(t *testing.T) {
 	}
 	if _, sent := e.app.posts[1]["also_paths"]; sent {
 		t.Errorf("also_paths sent for a file with one name: %v", e.app.posts[1]["also_paths"])
+	}
+}
+
+// The apps take at most eight other names with a request. A file with
+// more is refused here: sending some would leave the file on disk.
+func TestMark_TooManyOtherNamesIsRefusedWithoutAsking(t *testing.T) {
+	e := newEnv(t)
+	ctx := context.Background()
+	const at = "2026-01-01T00:00:00Z"
+	link := func(n int) {
+		path := fmt.Sprintf("/data/movies/Links/%02d.mkv", n)
+		e.exec(`INSERT INTO files (id, library_id, path, rel_path, dir, name, ext, class, size_bytes, mtime_ns, inode, nlink, first_seen_at, last_seen_at)
+		        VALUES (?, 'lib-prism', ?, ?, '/', ?, '.mkv', 'video', 700, 1234, 7, 10, ?, ?)`, path, path, path, path, at, at)
+	}
+	e.exec(`UPDATE files SET inode = 7, nlink = 10 WHERE id = 'copy'`)
+	for n := range maxOtherNames {
+		link(n)
+	}
+	if _, err := e.svc.Mark(ctx, "copy", "", ""); err != nil {
+		t.Fatalf("%d other names: %v; want it taken", maxOtherNames, err)
+	}
+	if got, _ := e.app.posts[0]["also_paths"].([]any); len(got) != maxOtherNames {
+		t.Errorf("also_paths holds %d names; want all %d", len(got), maxOtherNames)
+	}
+
+	link(maxOtherNames)
+	_, err := e.svc.Mark(ctx, "copy", "", "")
+	if got := refused(err); !strings.Contains(got, "9 other names") {
+		t.Errorf("%d other names: %q (%v); want a refusal that says how many", maxOtherNames+1, got, err)
+	}
+	if len(e.app.posts) != 1 {
+		t.Errorf("the app was asked %d times; want only the first", len(e.app.posts))
+	}
+}
+
+// An app that fails has not taken the file, whatever its answer holds.
+func TestMark_FailureWithAReadableAnswerRecordsNothing(t *testing.T) {
+	e := newEnv(t)
+	e.app.postCode, e.app.postBody = http.StatusInternalServerError, `{"id":"r1","status":"pending"}`
+	var unreachable *UnreachableError
+	if _, err := e.svc.Mark(context.Background(), "copy", "", ""); !errors.As(err, &unreachable) {
+		t.Errorf("500 with a request in its body: %v; want unreachable", err)
+	}
+	if n := e.stored(); n != 0 {
+		t.Errorf("%d requests recorded; want none", n)
 	}
 }
