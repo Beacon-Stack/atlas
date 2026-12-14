@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"syscall"
 	"testing"
 	"time"
@@ -586,5 +587,110 @@ func TestFingerprint_FileThatDoesNotAnswerStopsTheStage(t *testing.T) {
 	}
 	if hashed == 3 {
 		t.Error("the stage went on past the file that did not answer")
+	}
+}
+
+// noInfo is a directory entry whose file cannot be examined.
+type noInfo struct {
+	fs.DirEntry
+	err error
+}
+
+func (n noInfo) Info() (fs.FileInfo, error) { return nil, n.err }
+
+// A file that is listed but cannot be examined is not gone. Its folder
+// is reported and nothing known beneath it changes. One that vanished
+// between the listing and the look is simply not there.
+func TestScan_FileThatCannotBeExaminedIsNotTakenForGone(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		err       error
+		wantBlind bool
+	}{
+		{"the disk fails", syscall.EIO, true},
+		{"the file went away", fs.ErrNotExist, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			e := newEnv(t, 12)
+			e.scan()
+			walkDir = func(root string, fn fs.WalkDirFunc) error {
+				return filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
+					if d != nil && d.Name() == "Movie 00.mkv" {
+						d = noInfo{d, tc.err}
+					}
+					return fn(path, d, err)
+				})
+			}
+			t.Cleanup(func() { walkDir = filepath.WalkDir })
+			e.scan()
+
+			row := e.rows()["Movie 00 (2020)/Movie 00.mkv"]
+			blind := e.unreadable()
+			if tc.wantBlind {
+				if row.MissingSince != nil {
+					t.Error("a file that could not be examined was marked missing")
+				}
+				if len(blind) != 1 || blind[0].Path != filepath.Join(e.lib, "Movie 00 (2020)") {
+					t.Errorf("unreadable folders = %+v; want the file's folder", blind)
+				}
+				return
+			}
+			if row.MissingSince == nil {
+				t.Error("a file that went away was not marked missing")
+			}
+			if len(blind) != 0 {
+				t.Errorf("unreadable folders = %+v; want none", blind)
+			}
+		})
+	}
+}
+
+// The background loop waits for the libraries to be known, scans, and
+// scans again when woken.
+func TestRun_ScansWhenReadyAndWhenWoken(t *testing.T) {
+	e := newEnv(t, 3)
+	var compared atomic.Int32
+	e.s.SetAfterWalk(func(context.Context) { compared.Add(1) })
+	ctx, cancel := context.WithCancel(context.Background())
+	ready := make(chan struct{})
+	stopped := make(chan struct{})
+	go func() {
+		e.s.Run(ctx, ready, time.Hour)
+		close(stopped)
+	}()
+	until := func(what string, ok func() bool) {
+		t.Helper()
+		for deadline := time.Now().Add(10 * time.Second); !ok(); time.Sleep(10 * time.Millisecond) {
+			if time.Now().After(deadline) {
+				t.Fatalf("timed out waiting for %s", what)
+			}
+		}
+	}
+
+	time.Sleep(50 * time.Millisecond)
+	if n := len(e.rows()); n != 0 {
+		t.Fatalf("%d files recorded before the libraries were known; want none", n)
+	}
+	close(ready)
+	until("the first scan", func() bool { return compared.Load() == 1 })
+	if n := len(e.rows()); n != 3 {
+		t.Fatalf("first scan recorded %d files; want 3", n)
+	}
+
+	testutil.WriteFile(t, filepath.Join(e.lib, "New (2021)", "New.mkv"), "video")
+	e.s.Wake()
+	until("the scan after Wake", func() bool { return compared.Load() == 2 })
+	if n := len(e.rows()); n != 4 {
+		t.Errorf("scan after Wake recorded %d files; want 4", n)
+	}
+	if st := e.s.Statuses()["l1"]; st.Running {
+		t.Errorf("status = %+v; want nothing running once the scan is over", st)
+	}
+
+	cancel()
+	select {
+	case <-stopped:
+	case <-time.After(10 * time.Second):
+		t.Fatal("Run did not stop when its context ended")
 	}
 }

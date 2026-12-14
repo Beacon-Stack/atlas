@@ -73,7 +73,13 @@ same-origin` was once treated as a credential and leaked the API key.
 Suite: `internal/api/router_auth_test.go` (drives the real router) and the
 tests in `internal/api/middleware/`. When you add a protected surface
 (endpoint, hook, stream), add it to `protectedEndpoints` in
-`router_auth_test.go`. If a test fails, fix the code, not the test.
+`router_auth_test.go`. `TestProtectedEndpoints_ListsEveryRoute` fails
+when a route in the API description is not in that list; a route outside
+the description (a WebSocket, a plain chi route) is still yours to add.
+
+What the endpoints answer (status codes, bodies, which handler a path
+reaches) is in `internal/api/handlers_test.go`, driven through the same
+router. Add a case there with a new endpoint. If a test fails, fix the code, not the test.
 
 ## Regression guard: config from environment
 

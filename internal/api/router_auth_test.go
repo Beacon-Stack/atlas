@@ -13,17 +13,22 @@ package api
 
 import (
 	"context"
+	"database/sql"
+	"encoding/json"
 	"io"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/coder/websocket"
+
+	beaconlog "github.com/beacon-stack/pulse/pkg/log"
 
 	"github.com/beacon-stack/atlas/internal/api/middleware"
 	v1 "github.com/beacon-stack/atlas/internal/api/v1"
@@ -48,16 +53,22 @@ const (
 	harmlessAuth = `{"required":"disabled_for_local","username":""}`
 )
 
-// noPulse stands in for a Pulse that is not connected.
-type noPulse struct{}
+// testPulse stands in for Pulse. With no peers it is a Pulse that is
+// not connected.
+type testPulse struct{ peers []pulse.Peer }
 
-func (noPulse) MediaManagers(context.Context) ([]pulse.Peer, error) {
-	return nil, pulse.ErrNotConnected
+func (p *testPulse) MediaManagers(context.Context) ([]pulse.Peer, error) {
+	if p.peers == nil {
+		return nil, pulse.ErrNotConnected
+	}
+	return p.peers, nil
 }
 
 type testEnv struct {
 	srv        *httptest.Server
 	configPath string
+	db         *sql.DB
+	pulse      *testPulse
 }
 
 // strictSettings requires a login from every address. httptest clients
@@ -91,6 +102,16 @@ func newTestEnvWith(t *testing.T, apiKey string, settings middleware.AuthSetting
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
 	configPath := filepath.Join(dir, "config.yaml")
 	sqlDB := testutil.DB(t)
+	disc := &testPulse{}
+	devNull, err := os.OpenFile(os.DevNull, os.O_WRONLY, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, logSystem := beaconlog.New(beaconlog.Config{Service: "atlas", Output: devNull})
+	t.Cleanup(func() {
+		logSystem.Close(context.Background())
+		_ = devNull.Close()
+	})
 	h := NewRouter(RouterConfig{
 		Auth:         config.Secret(apiKey),
 		AuthSettings: settings,
@@ -101,18 +122,20 @@ func newTestEnvWith(t *testing.T, apiKey string, settings middleware.AuthSetting
 		MediaRoots:   []string{dir},
 		WSHub:        ws.NewHub(logger),
 		Sources: &v1.SourcesDeps{
-			Sources: sources.New(sqlDB, noPulse{}, sources.NewOwnerClient(nil), sources.Checker{Roots: []string{dir}}, logger),
+			Sources: sources.New(sqlDB, disc, sources.NewOwnerClient(nil), sources.Checker{Roots: []string{dir}}, logger),
 			DB:      sqlDB,
 		},
 		Files:   &v1.FilesDeps{DB: sqlDB, Scanner: scan.New(sqlDB, sources.Checker{Roots: []string{dir}}, time.Second, logger)},
-		Removal: removal.New(sqlDB, noPulse{}, nil, logger),
+		Removal: removal.New(sqlDB, disc, nil, logger),
+		// The log routes are registered only with a log system.
+		LogSystem: logSystem,
 		Static: http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 			_, _ = w.Write([]byte("<!doctype html><title>spa</title>"))
 		}),
 	})
 	srv := httptest.NewServer(h)
 	t.Cleanup(srv.Close)
-	return &testEnv{srv: srv, configPath: configPath}
+	return &testEnv{srv: srv, configPath: configPath, db: sqlDB, pulse: disc}
 }
 
 func (e *testEnv) configWritten() bool {
@@ -183,11 +206,56 @@ var protectedEndpoints = []struct{ method, path string }{
 	{"DELETE", "/api/v1/duplicates/ignore"},
 	{"GET", "/api/v1/reports/space"},
 	{"POST", "/api/v1/scans"},
+	{"GET", "/api/v1/system/logs"},
+	{"GET", "/api/v1/system/logs/docker"},
+	{"GET", "/api/v1/system/log-level"},
+	{"PUT", "/api/v1/system/log-level"},
 	{"GET", "/api/openapi.json"},
 	{"GET", "/api/docs"},
 	// Unknown /api paths must not reveal which routes exist.
 	{"GET", "/api/v1/does-not-exist"},
 	{"POST", "/api/v1/does-not-exist"},
+}
+
+// The list above is kept by hand. This fails when the API gains a route
+// the list does not have, so a new one cannot go untested. Routes that
+// are not in the API description (the WebSocket, unknown paths) are in
+// the list only because someone put them there.
+func TestProtectedEndpoints_ListsEveryRoute(t *testing.T) {
+	e := newTestEnv(t, routerTestKey)
+	resp, body := e.do(t, "GET", "/api/openapi.json", map[string]string{"X-Api-Key": routerTestKey}, "")
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("openapi: status %d", resp.StatusCode)
+	}
+	var spec struct {
+		Paths map[string]map[string]json.RawMessage `json:"paths"`
+	}
+	if err := json.Unmarshal([]byte(body), &spec); err != nil {
+		t.Fatal(err)
+	}
+	listed := map[string]bool{}
+	for _, ep := range protectedEndpoints {
+		listed[ep.method+" "+ep.path] = true
+	}
+	params := regexp.MustCompile(`\{[^}]+\}`)
+	routes := 0
+	for path, methods := range spec.Paths {
+		for method := range methods {
+			switch strings.ToUpper(method) {
+			case "GET", "POST", "PUT", "PATCH", "DELETE":
+			default:
+				continue // "parameters", "summary": not a method
+			}
+			routes++
+			key := strings.ToUpper(method) + " " + params.ReplaceAllString(path, "x")
+			if !listed[key] {
+				t.Errorf("%s is a route but is not in protectedEndpoints", key)
+			}
+		}
+	}
+	if routes < 20 {
+		t.Fatalf("the API description lists %d routes; it was not read properly", routes)
+	}
 }
 
 func TestAuth_SecFetchSiteIsNotACredential(t *testing.T) {

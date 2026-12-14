@@ -261,3 +261,25 @@ func TestList_RemakesOfASeriesAreNotGrouped(t *testing.T) {
 		}
 	}
 }
+
+// A file the last scan did not find is not offered as a copy of
+// anything, by name or by content: the bytes may be gone.
+func TestList_IdenticalLeavesOutMissingFiles(t *testing.T) {
+	db := seed(t, []file{
+		{path: "A (2000)/A (2000).mkv", size: 5000, hash: "aaaa", inode: 1},
+		{path: "Unsorted/a.2000.mkv", size: 5000, hash: "aaaa", inode: 2, missing: true},
+		// Three copies, one of them missing: the other two still pair.
+		{path: "B (2001)/B (2001).mkv", size: 6000, hash: "bbbb", inode: 3},
+		{path: "Unsorted/b.mkv", size: 6000, hash: "bbbb", inode: 4},
+		{path: "Old/b.mkv", size: 6000, hash: "bbbb", inode: 5, missing: true},
+	})
+	groups := list(t, db, KindIdentical)
+	if len(groups) != 1 || len(groups[0].Members) != 2 {
+		t.Fatalf("groups = %+v; want only B, with its two present copies", groups)
+	}
+	for _, m := range groups[0].Members {
+		if m.File.MissingSince != nil || m.File.SizeBytes != 6000 {
+			t.Errorf("member %s: missing or not a copy of B", m.File.Path)
+		}
+	}
+}

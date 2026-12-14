@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -344,5 +345,56 @@ func TestChecker_ExcludeWrittenThroughASymlink(t *testing.T) {
 		if got := c.Check(path); got.State != StateExcluded {
 			t.Errorf("%s: state = %q (%s); want %q", path, got.State, got.Detail, StateExcluded)
 		}
+	}
+}
+
+// countingPulse is a Pulse that is down, and counts how often it was asked.
+type countingPulse struct{ asked atomic.Int32 }
+
+func (c *countingPulse) MediaManagers(context.Context) ([]pulse.Peer, error) {
+	c.asked.Add(1)
+	return nil, errors.New("pulse is down")
+}
+
+// The scanner waits for FirstSync. It must be told to go on even when
+// the first sync fails, or a Pulse that is down at startup would keep
+// the libraries Atlas already knows from being scanned.
+func TestRun_FirstSyncIsSignalledEvenWhenItFails(t *testing.T) {
+	d := &countingPulse{}
+	s := newService(t, d, &fakeOwners{}, testutil.MediaRoot(t))
+	ctx, cancel := context.WithCancel(context.Background())
+	ready := make(chan struct{})
+	stopped := make(chan struct{})
+	go func() {
+		s.Run(ctx, ready, time.Hour)
+		close(stopped)
+	}()
+
+	select {
+	case <-s.FirstSync():
+		t.Fatal("FirstSync signalled before Pulse registration finished")
+	case <-time.After(50 * time.Millisecond):
+	}
+	close(ready)
+	select {
+	case <-s.FirstSync():
+	case <-time.After(10 * time.Second):
+		t.Fatal("FirstSync was not signalled after a failed sync")
+	}
+	if s.Last().Error == "" {
+		t.Error("the failed sync left no error to show")
+	}
+
+	s.Wake()
+	for deadline := time.Now().Add(10 * time.Second); d.asked.Load() < 2; time.Sleep(10 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatal("Wake did not start another sync")
+		}
+	}
+	cancel()
+	select {
+	case <-stopped:
+	case <-time.After(10 * time.Second):
+		t.Fatal("Run did not stop when its context ended")
 	}
 }
