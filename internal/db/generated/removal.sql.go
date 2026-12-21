@@ -19,7 +19,7 @@ func (q *Queries) DeleteRemovalRequest(ctx context.Context, fileID string) error
 }
 
 const getSource = `-- name: GetSource :one
-SELECT id, pulse_service_id, name, kind, api_url, status, last_synced_at, created_at, updated_at, records_synced_at, records_error, record_count, records_held FROM sources WHERE id = ?
+SELECT id, pulse_service_id, name, kind, api_url, status, last_synced_at, created_at, updated_at, records_synced_at, records_error, record_count, records_held, names_checked_at, names_error FROM sources WHERE id = ?
 `
 
 func (q *Queries) GetSource(ctx context.Context, id string) (Source, error) {
@@ -39,6 +39,8 @@ func (q *Queries) GetSource(ctx context.Context, id string) (Source, error) {
 		&i.RecordsError,
 		&i.RecordCount,
 		&i.RecordsHeld,
+		&i.NamesCheckedAt,
+		&i.NamesError,
 	)
 	return i, err
 }

@@ -12,12 +12,14 @@ type Querier interface {
 	CountOwnerStatesByLibrary(ctx context.Context) ([]CountOwnerStatesByLibraryRow, error)
 	// Records whose file Atlas has not found, per source.
 	CountRecordsWithoutFile(ctx context.Context) ([]CountRecordsWithoutFileRow, error)
+	CountUntrackedVideos(ctx context.Context) (int64, error)
 	CountVideosByCodec(ctx context.Context) ([]CountVideosByCodecRow, error)
 	CountVideosByHDR(ctx context.Context) ([]CountVideosByHDRRow, error)
 	CountVideosByResolution(ctx context.Context) ([]CountVideosByResolutionRow, error)
 	DeleteDuplicateIgnore(ctx context.Context, arg DeleteDuplicateIgnoreParams) error
 	DeleteFile(ctx context.Context, id string) error
 	DeleteLibrary(ctx context.Context, id string) error
+	DeleteNameProposalsBySource(ctx context.Context, sourceID string) error
 	DeleteOwnerRecordsBySource(ctx context.Context, sourceID string) error
 	DeleteProbeRaw(ctx context.Context, fileID string) error
 	DeleteRemovalRequest(ctx context.Context, fileID string) error
@@ -30,6 +32,7 @@ type Querier interface {
 	GetSource(ctx context.Context, id string) (Source, error)
 	InsertDuplicateIgnore(ctx context.Context, arg InsertDuplicateIgnoreParams) error
 	InsertFile(ctx context.Context, arg InsertFileParams) error
+	InsertNameProposal(ctx context.Context, arg InsertNameProposalParams) error
 	InsertOwnerRecord(ctx context.Context, arg InsertOwnerRecordParams) error
 	InsertStream(ctx context.Context, arg InsertStreamParams) error
 	ListDuplicateIgnores(ctx context.Context) ([]ListDuplicateIgnoresRow, error)
@@ -43,12 +46,19 @@ type Querier interface {
 	ListFilesToProbe(ctx context.Context, arg ListFilesToProbeParams) ([]ListFilesToProbeRow, error)
 	ListLibraries(ctx context.Context) ([]Library, error)
 	ListLibrariesBySource(ctx context.Context, sourceID string) ([]Library, error)
+	// Only files the last scan found: a proposal for a file Atlas does not
+	// have is not shown.
+	ListNameProposals(ctx context.Context) ([]ListNameProposalsRow, error)
 	// Other names (hard links) of one file inside the libraries of the same
 	// app: same inode and size, both with more than one name on disk.
 	ListOtherNamesOfFile(ctx context.Context, id string) ([]string, error)
+	// The movies or series a source has files of, from its last file list.
+	ListOwnerTitleIDs(ctx context.Context, sourceID string) ([]string, error)
 	ListRemovalRequests(ctx context.Context) ([]RemovalRequest, error)
 	ListSources(ctx context.Context) ([]Source, error)
 	ListStreamsByFile(ctx context.Context, fileID string) ([]Stream, error)
+	// Proposed names that some file already has.
+	ListTakenNewPaths(ctx context.Context) ([]string, error)
 	ListUnreadableFolders(ctx context.Context) ([]UnreadableFolder, error)
 	ListUnreadableFoldersByLibrary(ctx context.Context, libraryID string) ([]UnreadableFolder, error)
 	MarkFileMissing(ctx context.Context, arg MarkFileMissingParams) error
@@ -62,6 +72,8 @@ type Querier interface {
 	SetLibraryScanError(ctx context.Context, arg SetLibraryScanErrorParams) error
 	SetLibraryScanResult(ctx context.Context, arg SetLibraryScanResultParams) error
 	SetRemovalRequestStatus(ctx context.Context, arg SetRemovalRequestStatusParams) error
+	SetSourceNamesError(ctx context.Context, arg SetSourceNamesErrorParams) error
+	SetSourceNamesResult(ctx context.Context, arg SetSourceNamesResultParams) error
 	SetSourceRecordsError(ctx context.Context, arg SetSourceRecordsErrorParams) error
 	// A list was held back; the next one that says the same is accepted.
 	SetSourceRecordsHeld(ctx context.Context, arg SetSourceRecordsHeldParams) error

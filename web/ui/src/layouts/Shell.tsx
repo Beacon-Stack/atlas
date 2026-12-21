@@ -9,6 +9,7 @@ import {
   Map as MapIcon,
   Server,
   ShieldCheck,
+  TextCursorInput,
   Table2,
 } from "lucide-react";
 import Shell, { type NavItem } from "@beacon-shared/Shell";
@@ -19,6 +20,7 @@ const mainNav: NavItem[] = [
   { to: "/", icon: LibraryBig, label: "Libraries" },
   { to: "/browse", icon: Table2, label: "Browse" },
   { to: "/duplicates", icon: Copy, label: "Duplicates" },
+  { to: "/names", icon: TextCursorInput, label: "Names" },
   { to: "/findings", icon: ListChecks, label: "Findings" },
   { to: "/reports", icon: ChartPie, label: "Reports" },
 ];

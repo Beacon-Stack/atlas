@@ -17,6 +17,7 @@ import (
 	v1 "github.com/beacon-stack/atlas/internal/api/v1"
 	"github.com/beacon-stack/atlas/internal/api/ws"
 	"github.com/beacon-stack/atlas/internal/config"
+	"github.com/beacon-stack/atlas/internal/core/naming"
 	"github.com/beacon-stack/atlas/internal/core/removal"
 	"github.com/beacon-stack/atlas/internal/pulse"
 	"github.com/beacon-stack/atlas/internal/version"
@@ -50,6 +51,9 @@ type RouterConfig struct {
 	// Removal asks the owning apps to review files. Nil registers none
 	// of those endpoints (some tests).
 	Removal *removal.Service
+	// Names lists the files their app would rename. Nil registers no
+	// such endpoint (some tests).
+	Names *naming.Service
 	// Static serves the embedded web UI for every path no API route
 	// matches. Nil serves no UI (tests).
 	Static http.Handler
@@ -145,6 +149,10 @@ func NewRouter(cfg RouterConfig) http.Handler {
 
 	if cfg.Removal != nil {
 		v1.RegisterRemovalRoutes(humaAPI, cfg.Removal)
+	}
+
+	if cfg.Names != nil {
+		v1.RegisterNamesRoutes(humaAPI, cfg.Names)
 	}
 
 	if cfg.LogSystem != nil {

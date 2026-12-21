@@ -1,0 +1,356 @@
+package naming
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"fmt"
+	"io"
+	"log/slog"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/beacon-stack/atlas/internal/pulse"
+	"github.com/beacon-stack/atlas/internal/testutil"
+)
+
+// app stands in for Pilot or Prism: it records every request and
+// answers each rename path with what answers holds for it.
+type app struct {
+	srv      *httptest.Server
+	requests []*http.Request
+	answers  map[string]string // path -> body; a missing path is a 404
+	codes    map[string]int
+}
+
+func newApp(t *testing.T) *app {
+	a := &app{answers: map[string]string{}, codes: map[string]int{}}
+	a.srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		a.requests = append(a.requests, r)
+		w.Header().Set("Content-Type", "application/json")
+		body, ok := a.answers[r.URL.Path]
+		if !ok {
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		if code := a.codes[r.URL.Path]; code != 0 {
+			w.WriteHeader(code)
+		}
+		_, _ = io.WriteString(w, body)
+	}))
+	t.Cleanup(a.srv.Close)
+	return a
+}
+
+const nothing = `{"dry_run":true,"renamed":[]}`
+
+// The apps' rename endpoints rename for real unless dry_run=true is in
+// the address. Every request this package makes must carry it.
+func TestClient_EveryRequestIsADryRun(t *testing.T) {
+	a := newApp(t)
+	a.answers["/api/v1/movies/m1/rename"] = nothing
+	a.answers["/api/v1/movies/m 2/rename"] = nothing
+	a.answers["/api/v1/series/s1/rename"] = nothing
+	c := NewClient(nil)
+	ctx := context.Background()
+	if _, err := c.Proposals(ctx, "movies", a.srv.URL+"/", "key", []string{"m1", "m 2", "gone"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.Proposals(ctx, "tv", a.srv.URL, "key", []string{"s1"}); err != nil {
+		t.Fatal(err)
+	}
+	if len(a.requests) != 4 {
+		t.Fatalf("%d requests; want 4", len(a.requests))
+	}
+	for _, r := range a.requests {
+		if r.URL.Query().Get("dry_run") != "true" {
+			t.Errorf("%s %s was asked without dry_run=true: it would rename files", r.Method, r.URL)
+		}
+		if r.Method != http.MethodPost || !strings.HasSuffix(r.URL.Path, "/rename") {
+			t.Errorf("unexpected request %s %s", r.Method, r.URL.Path)
+		}
+		if r.Header.Get("X-Api-Key") != "key" {
+			t.Errorf("%s: no API key sent", r.URL.Path)
+		}
+	}
+	if _, err := c.Proposals(ctx, "music", a.srv.URL, "key", []string{"x"}); err == nil {
+		t.Error("an unknown kind was asked; want an error")
+	}
+}
+
+// An app that does not say its answer was a dry run may have renamed
+// the files. The round stops there: no further title is asked.
+func TestClient_AnswerThatIsNotADryRunStopsTheRound(t *testing.T) {
+	for _, body := range []string{`{"dry_run":false,"renamed":[]}`, `{"renamed":[]}`} {
+		a := newApp(t)
+		a.answers["/api/v1/movies/m1/rename"] = body
+		a.answers["/api/v1/movies/m2/rename"] = nothing
+		_, err := NewClient(nil).Proposals(context.Background(), "movies", a.srv.URL, "key", []string{"m1", "m2"})
+		if !errors.Is(err, ErrNotDryRun) {
+			t.Errorf("%s: err = %v; want ErrNotDryRun", body, err)
+		}
+		if len(a.requests) != 1 {
+			t.Errorf("%s: %d requests; want the round to stop after the first", body, len(a.requests))
+		}
+	}
+}
+
+func TestClient_AnyFailureFailsTheWholeList(t *testing.T) {
+	const one = `{"dry_run":true,"renamed":[{"file_id":"f1","old_path":"/data/a.mkv","new_path":"/data/b.mkv"}]}`
+	for name, second := range map[string]struct {
+		code int
+		body string
+	}{
+		"server error":   {500, `{}`},
+		"refused":        {422, `{"detail":"rename failed"}`},
+		"not JSON":       {200, `<html>`},
+		"relative path":  {200, `{"dry_run":true,"renamed":[{"file_id":"f2","old_path":"/data/c.mkv","new_path":"d.mkv"}]}`},
+		"no file id":     {200, `{"dry_run":true,"renamed":[{"old_path":"/data/c.mkv","new_path":"/data/d.mkv"}]}`},
+		"no path at all": {200, `{"dry_run":true,"renamed":[{"file_id":"f2"}]}`},
+	} {
+		a := newApp(t)
+		a.answers["/api/v1/movies/m1/rename"] = one
+		a.answers["/api/v1/movies/m2/rename"] = second.body
+		a.codes["/api/v1/movies/m2/rename"] = second.code
+		got, err := NewClient(nil).Proposals(context.Background(), "movies", a.srv.URL, "key", []string{"m1", "m2"})
+		if err == nil || got != nil {
+			t.Errorf("%s: got %v, err %v; want no list and an error", name, got, err)
+		}
+	}
+}
+
+func TestClient_ReadsTheProposals(t *testing.T) {
+	a := newApp(t)
+	a.answers["/api/v1/series/s1/rename"] = `{"dry_run":true,"renamed":[
+		{"file_id":"f1","old_path":"/data/tv/Show/ep1.mkv","new_path":"/data/tv/Show (2020)/Season 01/Show - S01E01 - Pilot WEBDL-1080p.mkv",
+		 "extra_files":[{"old_path":"/data/tv/Show/ep1.en.srt","new_path":"x"},{"old_path":"/data/tv/Show/ep1.de.srt","new_path":"y"}]},
+		{"file_id":"f2","old_path":"/data/tv/Show/same.mkv","new_path":"/data/tv/Show/same.mkv"}]}`
+	got, err := NewClient(nil).Proposals(context.Background(), "tv", a.srv.URL, "key", []string{"s1", "deleted-since"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := Proposal{FileID: "f1", Path: "/data/tv/Show/ep1.mkv", NewPath: "/data/tv/Show (2020)/Season 01/Show - S01E01 - Pilot WEBDL-1080p.mkv", ExtraFiles: 2}
+	if len(got) != 1 || got[0] != want {
+		t.Errorf("proposals = %+v; want only %+v", got, want)
+	}
+}
+
+type fakeDiscoverer struct {
+	peers []pulse.Peer
+	err   error
+}
+
+func (f *fakeDiscoverer) MediaManagers(context.Context) ([]pulse.Peer, error) { return f.peers, f.err }
+
+// fakeAsker answers per kind and records which titles it was asked for.
+type fakeAsker struct {
+	answers map[string][]Proposal
+	errs    map[string]error
+	asked   map[string][]string
+}
+
+func (f *fakeAsker) Proposals(_ context.Context, kind, _, _ string, titleIDs []string) ([]Proposal, error) {
+	if f.asked == nil {
+		f.asked = map[string][]string{}
+	}
+	f.asked[kind] = titleIDs
+	return f.answers[kind], f.errs[kind]
+}
+
+type env struct {
+	t     *testing.T
+	db    *sql.DB
+	disc  *fakeDiscoverer
+	asker *fakeAsker
+	svc   *Service
+}
+
+const at = "2026-01-01T00:00:00Z"
+
+// newEnv has Prism with one library and Pilot with one. Prism tracks
+// two files of Heat and one of Ronin; Pilot tracks one episode. One
+// movie file is untracked and one tracked file was not found by the
+// last scan.
+func newEnv(t *testing.T) *env {
+	t.Helper()
+	e := &env{t: t, db: testutil.DB(t), asker: &fakeAsker{answers: map[string][]Proposal{}, errs: map[string]error{}}}
+	for _, s := range [][3]string{{"prism", "movies", "/data/movies"}, {"pilot", "tv", "/data/tv"}} {
+		e.exec(`INSERT INTO sources (id, pulse_service_id, name, kind, api_url, records_synced_at, record_count, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, 4, ?, ?)`,
+			s[0], "pulse-"+s[0], s[0], s[1], "http://"+s[0], at, at, at)
+		e.exec(`INSERT INTO libraries (id, source_id, owner_library_id, name, root_path, created_at, updated_at) VALUES (?, ?, 'o', ?, ?, ?, ?)`,
+			"lib-"+s[0], s[0], s[0], s[2], at, at)
+	}
+	add := func(id, lib, source, path, titleID, title, state string, missing any) {
+		e.exec(`INSERT INTO files (id, library_id, path, rel_path, dir, name, ext, class, size_bytes, mtime_ns, first_seen_at, last_seen_at, missing_since, owner_state, owner_title, owner_year)
+		        VALUES (?, ?, ?, ?, '/', ?, '.mkv', 'video', 700, 1234, ?, ?, ?, ?, ?, 1995)`, id, lib, path, path, path, at, at, missing, state, title)
+		if state == "tracked" {
+			e.exec(`INSERT INTO owner_records (source_id, owner_file_id, path, title_id, title) VALUES (?, ?, ?, ?, ?)`, source, "o-"+id, path, titleID, title)
+		}
+	}
+	add("heat-a", "lib-prism", "prism", "/data/movies/Heat.1995.720p/heat.mkv", "m-heat", "Heat", "tracked", nil)
+	add("heat-b", "lib-prism", "prism", "/data/movies/Heat (1995)/Heat.1995.1080p.BluRay.mkv", "m-heat", "Heat", "tracked", nil)
+	add("ronin", "lib-prism", "prism", "/data/movies/Ronin (1998)/Ronin (1998) Bluray-1080p.mkv", "m-ronin", "Ronin", "tracked", nil)
+	add("gone", "lib-prism", "prism", "/data/movies/Gone/gone.mkv", "m-gone", "Gone", "tracked", at)
+	add("loose", "lib-prism", "prism", "/data/movies/Loose/loose.mkv", "", "", "untracked", nil)
+	add("wire", "lib-pilot", "pilot", "/data/tv/The Wire/the.wire.s01e02.mkv", "s-wire", "The Wire", "tracked", nil)
+
+	e.disc = &fakeDiscoverer{peers: []pulse.Peer{{ID: "pulse-prism", URL: "http://prism"}, {ID: "pulse-pilot", URL: "http://pilot"}}}
+	e.svc = New(e.db, e.disc, e.asker, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	e.svc.now = func() time.Time { return time.Date(2026, 1, 2, 0, 0, 0, 0, time.UTC) }
+	return e
+}
+
+func (e *env) exec(q string, args ...any) {
+	e.t.Helper()
+	if _, err := e.db.Exec(q, args...); err != nil {
+		e.t.Fatal(err)
+	}
+}
+
+func (e *env) list(libraryID string, limit int) Report {
+	e.t.Helper()
+	rep, err := e.svc.List(context.Background(), libraryID, limit)
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	return rep
+}
+
+func (e *env) source(rep Report, id string) Source {
+	e.t.Helper()
+	for _, s := range rep.Sources {
+		if s.ID == id {
+			return s
+		}
+	}
+	e.t.Fatalf("no source %q in %+v", id, rep.Sources)
+	return Source{}
+}
+
+func TestRefresh_ListsWhatTheAppsWouldRename(t *testing.T) {
+	e := newEnv(t)
+	e.asker.answers["movies"] = []Proposal{
+		// Both files of Heat would get one name: neither can have it.
+		{FileID: "o-heat-a", Path: "/data/movies/Heat.1995.720p/heat.mkv", NewPath: "/data/movies/Heat.1995.720p/Heat (1995) Bluray-1080p.mkv"},
+		{FileID: "o-gone", Path: "/data/movies/Gone/gone.mkv", NewPath: "/data/movies/Gone/Gone (1995).mkv"},
+	}
+	e.asker.answers["tv"] = []Proposal{
+		{FileID: "o-wire", Path: "/data/tv/The Wire/the.wire.s01e02.mkv", NewPath: "/data/tv/The Wire (2002)/Season 01/The Wire - S01E02.mkv", ExtraFiles: 1},
+	}
+	e.svc.Refresh(context.Background())
+
+	if got := fmt.Sprint(e.asker.asked["movies"]); got != "[m-gone m-heat m-ronin]" {
+		t.Errorf("Prism was asked about %s; want every title of its file list, once", got)
+	}
+	rep := e.list("", 0)
+	if rep.Total != 2 || len(rep.Files) != 2 {
+		t.Fatalf("files = %+v; want heat-a and wire (a file the last scan did not find is left out)", rep.Files)
+	}
+	heat, wire := rep.Files[0], rep.Files[1]
+	if heat.FileID != "heat-a" || heat.Title != "Heat" || heat.Year != 1995 || heat.FolderChanges || heat.NameTaken {
+		t.Errorf("heat = %+v; want heat-a, same folder, name free", heat)
+	}
+	if wire.FileID != "wire" || !wire.FolderChanges || wire.ExtraFiles != 1 || wire.LibraryID != "lib-pilot" {
+		t.Errorf("wire = %+v; want a move to another folder with one subtitle", wire)
+	}
+	if rep.UntrackedVideos != 1 {
+		t.Errorf("untracked videos = %d; want 1", rep.UntrackedVideos)
+	}
+	prism := e.source(rep, "prism")
+	if prism.CheckedAt != "2026-01-02T00:00:00Z" || prism.Error != "" || prism.Files != 1 || prism.Tracked != 4 {
+		t.Errorf("prism = %+v; want checked, 1 of 4 files", prism)
+	}
+
+	if got := e.list("lib-pilot", 0); got.Total != 1 || got.Files[0].FileID != "wire" {
+		t.Errorf("lib-pilot = %+v; want only wire", got.Files)
+	}
+	if got := e.list("", 1); got.Total != 2 || len(got.Files) != 1 {
+		t.Errorf("limit 1: %d of %d; want 1 of 2", len(got.Files), got.Total)
+	}
+}
+
+// The apps never overwrite. A rename to a name that a file has, or that
+// two files would get, is shown as one that would be refused.
+func TestList_SaysWhenTheNewNameIsTaken(t *testing.T) {
+	e := newEnv(t)
+	e.asker.answers["movies"] = []Proposal{
+		{FileID: "o-heat-a", Path: "/data/movies/Heat.1995.720p/heat.mkv", NewPath: "/data/movies/Heat (1995)/Heat.1995.1080p.BluRay.mkv"},
+		{FileID: "o-ronin", Path: "/data/movies/Ronin (1998)/Ronin (1998) Bluray-1080p.mkv", NewPath: "/data/movies/Ronin (1998)/Ronin.mkv"},
+	}
+	e.svc.Refresh(context.Background())
+	rep := e.list("", 0)
+	if len(rep.Files) != 2 || !rep.Files[0].NameTaken || rep.Files[1].NameTaken {
+		t.Fatalf("files = %+v; want heat-a's new name taken by heat-b, ronin's free", rep.Files)
+	}
+
+	e.asker.answers["movies"] = []Proposal{
+		{FileID: "o-heat-a", Path: "/data/movies/Heat.1995.720p/heat.mkv", NewPath: "/data/movies/Heat (1995)/Heat (1995) Bluray-1080p.mkv"},
+		{FileID: "o-heat-b", Path: "/data/movies/Heat (1995)/Heat.1995.1080p.BluRay.mkv", NewPath: "/data/movies/Heat (1995)/Heat (1995) Bluray-1080p.mkv"},
+	}
+	e.svc.Refresh(context.Background())
+	rep = e.list("", 0)
+	if len(rep.Files) != 2 || !rep.Files[0].NameTaken || !rep.Files[1].NameTaken {
+		t.Errorf("files = %+v; want both taken: two files would get one name", rep.Files)
+	}
+}
+
+// "The app did not answer" is not "every name is right": the previous
+// list stays, with the reason.
+func TestRefresh_AppThatCannotBeAskedKeepsThePreviousList(t *testing.T) {
+	e := newEnv(t)
+	e.asker.answers["movies"] = []Proposal{
+		{FileID: "o-heat-a", Path: "/data/movies/Heat.1995.720p/heat.mkv", NewPath: "/data/movies/Heat.1995.720p/Heat (1995).mkv"},
+	}
+	e.svc.Refresh(context.Background())
+
+	e.asker.answers["movies"], e.asker.errs["movies"] = nil, errors.New("connection refused")
+	e.svc.now = func() time.Time { return time.Date(2026, 1, 3, 0, 0, 0, 0, time.UTC) }
+	e.svc.Refresh(context.Background())
+	rep := e.list("", 0)
+	prism := e.source(rep, "prism")
+	if rep.Total != 1 || prism.CheckedAt != "2026-01-02T00:00:00Z" || !strings.Contains(prism.Error, "connection refused") {
+		t.Errorf("after a failed round: %d files, prism %+v; want the list of the round before and the reason", rep.Total, prism)
+	}
+	if pilot := e.source(rep, "pilot"); pilot.Error != "" || pilot.CheckedAt != "2026-01-03T00:00:00Z" {
+		t.Errorf("pilot = %+v; want it asked all the same", pilot)
+	}
+
+	// Pulse down, or the app gone from it: the same.
+	e.disc.err = pulse.ErrNotConnected
+	e.svc.Refresh(context.Background())
+	if rep := e.list("", 0); rep.Total != 1 || e.source(rep, "pilot").Error == "" {
+		t.Errorf("with Pulse down: %d files, pilot %+v; want the list kept and a reason", rep.Total, e.source(rep, "pilot"))
+	}
+	e.disc.err, e.disc.peers = nil, e.disc.peers[1:]
+	e.asker.errs["movies"] = nil
+	e.svc.Refresh(context.Background())
+	rep = e.list("", 0)
+	if rep.Total != 1 || !strings.Contains(e.source(rep, "prism").Error, "not registered") {
+		t.Errorf("with Prism gone from Pulse: %d files, prism %+v; want the list kept", rep.Total, e.source(rep, "prism"))
+	}
+
+	// Asked again and answering: the list is replaced and the reason goes.
+	e.disc.peers = []pulse.Peer{{ID: "pulse-prism"}, {ID: "pulse-pilot"}}
+	e.svc.Refresh(context.Background())
+	rep = e.list("", 0)
+	if rep.Total != 0 || e.source(rep, "prism").Error != "" {
+		t.Errorf("after a good round: %d files, prism %+v; want none and no reason", rep.Total, e.source(rep, "prism"))
+	}
+}
+
+// A source whose file list was never read has no titles to ask about.
+// Asking about none and recording "checked" would say all is well.
+func TestRefresh_SourceWithoutAFileListIsNotAsked(t *testing.T) {
+	e := newEnv(t)
+	e.exec(`UPDATE sources SET records_synced_at = NULL WHERE id = 'pilot'`)
+	e.svc.Refresh(context.Background())
+	if _, asked := e.asker.asked["tv"]; asked {
+		t.Error("Pilot was asked without a file list")
+	}
+	if pilot := e.source(e.list("", 0), "pilot"); pilot.CheckedAt != "" {
+		t.Errorf("pilot = %+v; want never checked", pilot)
+	}
+}
