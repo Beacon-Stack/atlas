@@ -11,6 +11,7 @@ import BrowsePage from "@/pages/browse/BrowsePage";
 import DuplicatesPage from "@/pages/duplicates/DuplicatesPage";
 import FileDetailPage from "@/pages/browse/FileDetailPage";
 import LibrariesPage from "@/pages/libraries/LibrariesPage";
+import NamesPage from "@/pages/names/NamesPage";
 import ReportsPage from "@/pages/reports/ReportsPage";
 import LoginPage from "@/pages/login/LoginPage";
 import SecurityPage from "@/pages/settings/security/SecurityPage";
@@ -44,6 +45,7 @@ export default function App() {
                     />
                   }
                 />
+                <Route path="names" element={<NamesPage />} />
                 <Route path="reports" element={<ReportsPage />} />
                 <Route path="settings/security" element={<SecurityPage />} />
                 <Route path="settings/system" element={<SystemPage />} />

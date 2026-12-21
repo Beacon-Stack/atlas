@@ -361,6 +361,35 @@ func TestReports_Space(t *testing.T) {
 	list(t, body, "libraries")
 }
 
+func TestReports_Names(t *testing.T) {
+	e := newHandlerEnv(t)
+	body := e.want(200, "GET", "/api/v1/reports/names", "")
+	if len(list(t, body, "files")) != 0 || body["total"] != float64(0) || body["untracked_videos"] != float64(1) {
+		t.Errorf("names = %v; want no files yet and one untracked video", body)
+	}
+	if srcs := list(t, body, "sources"); len(srcs) != 1 || srcs[0]["name"] != "prism" || srcs[0]["checked_at"] != nil {
+		t.Errorf("sources = %v; want prism, never checked", srcs)
+	}
+
+	e.exec(`INSERT INTO name_proposals (source_id, owner_file_id, path, new_path, extra_files) VALUES
+		('prism', 'o1', '/data/movies/Heat.1995.720p/Heat.1995.720p.mkv', '/data/movies/Heat (1995)/Heat (1995) 1080p.mkv', 1)`)
+	e.exec(`UPDATE sources SET names_checked_at = '2026-01-02T00:00:00Z' WHERE id = 'prism'`)
+	body = e.want(200, "GET", "/api/v1/reports/names?library_id=lib-movies&limit=10", "")
+	files := list(t, body, "files")
+	if len(files) != 1 || body["total"] != float64(1) {
+		t.Fatalf("names = %v; want one file", body)
+	}
+	f := files[0]
+	if f["file_id"] != "heat-720" || f["new_path"] != "/data/movies/Heat (1995)/Heat (1995) 1080p.mkv" || f["title"] != "Heat" ||
+		f["folder_changes"] != true || f["name_taken"] != true || f["extra_files"] != float64(1) {
+		t.Errorf("file = %v; want heat-720 moving to a name that is taken", f)
+	}
+	if got := e.want(200, "GET", "/api/v1/reports/names?library_id=lib-old", ""); got["total"] != float64(0) {
+		t.Errorf("names of another library = %v; want none", got)
+	}
+	e.want(422, "GET", "/api/v1/reports/names?limit=0", "")
+}
+
 func TestAPI_UnknownPathIsA404NotThePage(t *testing.T) {
 	e := newHandlerEnv(t)
 	body := e.want(404, "GET", "/api/v1/does-not-exist", "")

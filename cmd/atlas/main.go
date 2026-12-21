@@ -28,6 +28,7 @@ import (
 	"github.com/beacon-stack/atlas/internal/config"
 	"github.com/beacon-stack/atlas/internal/core/duplicates"
 	"github.com/beacon-stack/atlas/internal/core/mediaprobe"
+	"github.com/beacon-stack/atlas/internal/core/naming"
 	"github.com/beacon-stack/atlas/internal/core/ownership"
 	"github.com/beacon-stack/atlas/internal/core/removal"
 	"github.com/beacon-stack/atlas/internal/core/scan"
@@ -195,8 +196,12 @@ func run() error {
 	// After each listing, ask Pilot and Prism which of the files they track.
 	// Then work out which files are the same title.
 	owners := ownership.New(database.SQL, pulseMgr, ownership.NewClient(nil), logger)
+	// And what each would rename: a dry run of the app's own rename,
+	// which changes no file.
+	names := naming.New(database.SQL, pulseMgr, naming.NewClient(nil), logger)
 	scanner.SetAfterWalk(func(ctx context.Context) {
 		owners.Sync(ctx)
+		names.Refresh(ctx)
 		if _, err := duplicates.RefreshKeys(ctx, database.SQL); err != nil && ctx.Err() == nil {
 			logger.Warn("could not work out title keys", "error", err)
 		}
@@ -264,6 +269,7 @@ func run() error {
 		Files:       &v1.FilesDeps{DB: database.SQL, Scanner: scanner},
 		// Asks Prism or Pilot to review a file; removes nothing itself.
 		Removal:    removal.New(database.SQL, pulseMgr, nil, logger),
+		Names:      names,
 		LogSystem:  logSystem,
 		DockerLogs: beaconlog.NewDockerLogsReader(),
 		Static:     web.ServeStatic(),

@@ -9,7 +9,8 @@ The design and build order are in the workspace plan `plans/atlas.md`
 of libraries read from Pilot and Prism, the file scan, track details
 read with ffprobe, matching of files to Pilot/Prism records, the
 Browse and file detail pages, and a duplicates report (same title,
-identical files) and a space report (the Reports page). Atlas removes
+identical files), a space report (the Reports page) and a preview of
+the files Pilot and Prism would rename (the Names page). Atlas removes
 nothing; it shows the command to run by hand, and can ask the owning app
 to review a file for removal. No re-packaged-copy detection, findings or
 actions yet.
@@ -33,6 +34,7 @@ Standard Beacon Go app layout, copied from Morse:
 - `internal/core/fingerprint/`: the sampled hash of a file (size plus three 1 MiB samples)
 - `internal/core/duplicates/`: title keys, duplicate groups, the suggested keeper
 - `internal/core/reports/`: where the disk space goes: files and bytes by library, class, resolution, codec and so on
+- `internal/core/naming/`: asks Pilot and Prism, by a dry run of their own rename, which files they would rename; renames nothing
 - `internal/core/removal/`: asks the owning app to review a file for removal; removes nothing
 - `internal/core/classify/`: file class from its name (video, sample, subtitle, ...) and folders a scan skips
 - `internal/core/browse/`: the one hand-built SQL query, for the filtered and paged file list
@@ -118,6 +120,33 @@ when the app said it took it, and an app that does not answer leaves a
 waiting request as it was (`TestMark_AppThatDoesNotTakeItRecordsNothing`,
 `TestList_FollowsWhatTheAppDecided`). Prism has the endpoint; Pilot does
 not yet, and is told so plainly.
+
+## Regression guard: the names preview only ever asks for a dry run
+
+`internal/core/naming` finds files with old-style names by calling the
+apps' own rename endpoints (`POST /api/v1/movies/{id}/rename`,
+`POST /api/v1/series/{id}/rename`). **Those rename every file of the
+title for real unless `dry_run=true` is in the address.**
+
+- The address is built in one place (`renameURL`), always with
+  `dry_run=true` (`TestClient_EveryRequestIsADryRun`). Do not add a
+  second caller of those endpoints, and do not make the flag a parameter.
+- An answer that does not say `"dry_run": true` fails the round at once
+  and no further title is asked
+  (`TestClient_AnswerThatIsNotADryRunStopsTheRound`).
+- The list is all or nothing per source, and a source that could not be
+  asked keeps its previous list with the reason
+  (`TestRefresh_AppThatCannotBeAskedKeepsThePreviousList`). A source
+  whose file list was never read is not asked: asking about no titles
+  would read as "every name is right".
+- Only tracked files can be in the list. An untracked video has no name
+  in any app, and Atlas does not make one up.
+- A new name that a file already has, or that two files would get, is
+  shown as taken: the apps do not overwrite
+  (`TestList_SaysWhenTheNewNameIsTaken`).
+
+The apps are asked after each scan, once per title. Applying a rename
+is not built; it belongs to the plan's phase 5.
 
 When actions do ship, a file Pilot or Prism tracks is changed only by
 asking that app; Atlas acts directly only on files no app tracks, and

@@ -91,6 +91,14 @@ type Library struct {
 	LastScanError     string  `json:"lastScanError"`
 }
 
+type NameProposal struct {
+	SourceID    string `json:"sourceId"`
+	OwnerFileID string `json:"ownerFileId"`
+	Path        string `json:"path"`
+	NewPath     string `json:"newPath"`
+	ExtraFiles  int64  `json:"extraFiles"`
+}
+
 type OwnerRecord struct {
 	SourceID     string `json:"sourceId"`
 	OwnerFileID  string `json:"ownerFileId"`
@@ -129,6 +137,8 @@ type Source struct {
 	RecordsError    string  `json:"recordsError"`
 	RecordCount     int64   `json:"recordCount"`
 	RecordsHeld     int64   `json:"recordsHeld"`
+	NamesCheckedAt  *string `json:"namesCheckedAt"`
+	NamesError      string  `json:"namesError"`
 }
 
 type Stream struct {
