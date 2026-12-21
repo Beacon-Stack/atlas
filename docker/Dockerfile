@@ -1,5 +1,7 @@
 # ── Frontend build stage ──────────────────────────────────────────────────────
-FROM node:22-alpine AS frontend
+# Built on the machine's own platform: the output is static files, the
+# same for every target, and npm under arm64 emulation can hang.
+FROM --platform=$BUILDPLATFORM node:22-alpine AS frontend
 
 WORKDIR /app
 
