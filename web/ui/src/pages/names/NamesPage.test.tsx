@@ -595,6 +595,41 @@ describe("choosing the file, the folder or both", () => {
     ]);
   });
 
+  it("says so, and renames nothing, when the app could move no file", async () => {
+    junk = clutter;
+    cleanupAnswer = {
+      status: 200,
+      body: {
+        app: "prism",
+        files: 0,
+        bytes: 0,
+        failed: [
+          {
+            path: "/x/RARBG.txt",
+            reason: "mkdir /data/recycle-bin: permission denied",
+          },
+          {
+            path: "/x/a.rar",
+            reason: "mkdir /data/recycle-bin: permission denied",
+          },
+        ],
+      },
+    };
+    const fetchMock = renderWith({ ...report, files: [dynamite], total: 1 });
+    await userEvent.click(
+      await screen.findByRole("button", { name: "Rename in Prism" }),
+    );
+    await userEvent.click(
+      await screen.findByRole("button", {
+        name: "Rename file and folder and remove 3 files",
+      }),
+    );
+    expect((await screen.findByRole("alert")).textContent).toBe(
+      "Prism removed nothing. 2 files could not be moved: mkdir /data/recycle-bin: permission denied. Nothing was renamed.",
+    );
+    expect(posts(fetchMock)).toHaveLength(1);
+  });
+
   it("renames nothing when the removal is refused", async () => {
     junk = clutter;
     cleanupAnswer = {
