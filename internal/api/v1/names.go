@@ -2,6 +2,7 @@ package v1
 
 import (
 	"context"
+	"errors"
 	"net/http"
 
 	"github.com/danielgtaylor/huma/v2"
@@ -13,6 +14,7 @@ type nameFileBody struct {
 	FileID        string `json:"file_id"`
 	LibraryID     string `json:"library_id"`
 	SourceID      string `json:"source_id"`
+	TitleID       string `json:"title_id" doc:"The app's id for the movie or series. The apps rename by title: a rename asked for one file covers every file here with the same source and title"`
 	Path          string `json:"path"`
 	NewPath       string `json:"new_path" doc:"The path the owning app would give the file"`
 	Title         string `json:"title" doc:"The movie or series, as the app names it"`
@@ -20,6 +22,7 @@ type nameFileBody struct {
 	Season        *int64 `json:"season,omitempty"`
 	Episode       *int64 `json:"episode,omitempty"`
 	ExtraFiles    int64  `json:"extra_files" doc:"Subtitle files the app would move with it"`
+	LeftBehind    int64  `json:"left_behind" doc:"Subtitle files beside the video, named after it, that the app did not say it would move"`
 	FolderChanges bool   `json:"folder_changes" doc:"The file would move to another folder, not only get another name"`
 	NameTaken     bool   `json:"name_taken" doc:"A file already has the new name, or another file in this list would get it too. The apps never overwrite, so this rename would be refused"`
 }
@@ -48,8 +51,24 @@ type namesReportOutput struct {
 	}
 }
 
-// RegisterNamesRoutes registers the names report. It reads the database
-// only; the apps are asked after each scan.
+type renameInput struct {
+	ID string `path:"id"`
+}
+
+type renameMoveBody struct {
+	Path    string `json:"path"`
+	NewPath string `json:"new_path"`
+}
+
+type renameOutput struct {
+	Body struct {
+		App   string           `json:"app" doc:"The app that renamed, as Pulse names it"`
+		Files []renameMoveBody `json:"files" doc:"Every file the app moved, subtitle files included"`
+	}
+}
+
+// RegisterNamesRoutes registers the names report, which reads the
+// database only, and the request that has an app rename a title's files.
 func RegisterNamesRoutes(api huma.API, svc *naming.Service) {
 	huma.Register(api, huma.Operation{
 		OperationID: "names-report",
@@ -75,10 +94,42 @@ func RegisterNamesRoutes(api huma.API, svc *naming.Service) {
 		b.Files = make([]nameFileBody, 0, len(rep.Files))
 		for _, f := range rep.Files {
 			b.Files = append(b.Files, nameFileBody{
-				FileID: f.FileID, LibraryID: f.LibraryID, SourceID: f.SourceID, Path: f.Path, NewPath: f.NewPath,
-				Title: f.Title, Year: f.Year, Season: f.Season, Episode: f.Episode, ExtraFiles: f.ExtraFiles,
+				FileID: f.FileID, LibraryID: f.LibraryID, SourceID: f.SourceID, TitleID: f.TitleID, Path: f.Path, NewPath: f.NewPath,
+				LeftBehind: f.LeftBehind,
+				Title:      f.Title, Year: f.Year, Season: f.Season, Episode: f.Episode, ExtraFiles: f.ExtraFiles,
 				FolderChanges: f.FolderChanges, NameTaken: f.NameTaken,
 			})
+		}
+		return out, nil
+	})
+
+	huma.Register(api, huma.Operation{
+		OperationID: "rename-file-in-its-app",
+		Method:      http.MethodPost,
+		Path:        "/api/v1/files/{id}/rename",
+		Summary:     "Ask the owning app to rename the files of this file's title",
+		Description: "Atlas renames nothing itself: Pilot or Prism renames the files to its configured format. The apps rename by title, so every file of this file's movie or series in the names report is renamed with it. The app is first asked again what it would do; when that differs from the report, the report is corrected and nothing is renamed (422). 422 also carries an app's refusal, after which some files of the title may have been renamed; 502 means the app could not be asked.",
+		Tags:        []string{"Reports"},
+	}, func(ctx context.Context, in *renameInput) (*renameOutput, error) {
+		done, err := svc.Rename(ctx, in.ID)
+		var refused *naming.RefusedError
+		var unreachable *naming.UnreachableError
+		switch {
+		case err == nil:
+		case errors.Is(err, naming.ErrFileNotFound):
+			return nil, huma.Error404NotFound("file not found")
+		case errors.As(err, &refused):
+			return nil, huma.Error422UnprocessableEntity(refused.Reason)
+		case errors.As(err, &unreachable):
+			return nil, huma.Error502BadGateway(unreachable.Reason)
+		default:
+			return nil, huma.NewError(http.StatusInternalServerError, "failed to ask for the rename", err)
+		}
+		out := &renameOutput{}
+		out.Body.App = done.App
+		out.Body.Files = make([]renameMoveBody, 0, len(done.Files))
+		for _, m := range done.Files {
+			out.Body.Files = append(out.Body.Files, renameMoveBody{Path: m.Path, NewPath: m.NewPath})
 		}
 		return out, nil
 	})

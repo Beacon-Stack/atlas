@@ -132,9 +132,62 @@ func TestClient_ReadsTheProposals(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := Proposal{FileID: "f1", Path: "/data/tv/Show/ep1.mkv", NewPath: "/data/tv/Show (2020)/Season 01/Show - S01E01 - Pilot WEBDL-1080p.mkv", ExtraFiles: 2}
+	want := Proposal{FileID: "f1", TitleID: "s1", Path: "/data/tv/Show/ep1.mkv", NewPath: "/data/tv/Show (2020)/Season 01/Show - S01E01 - Pilot WEBDL-1080p.mkv", ExtraFiles: 2}
 	if len(got) != 1 || got[0] != want {
 		t.Errorf("proposals = %+v; want only %+v", got, want)
+	}
+}
+
+// Rename is the one request that changes files: it goes to the title's
+// rename address with dry_run=false, once, and reports every file the
+// app moved.
+func TestClient_RenameAsksForARealRenameOfOneTitle(t *testing.T) {
+	a := newApp(t)
+	a.answers["/api/v1/series/s1/rename"] = `{"dry_run":false,"renamed":[
+		{"file_id":"f1","old_path":"/data/tv/Show/ep1.mkv","new_path":"/data/tv/Show/Show - S01E01.mkv",
+		 "extra_files":[{"old_path":"/data/tv/Show/ep1.en.srt","new_path":"/data/tv/Show/Show - S01E01.en.srt"}]}]}`
+	got, err := NewClient(nil).Rename(context.Background(), "tv", a.srv.URL, "key", "s1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []Move{
+		{Path: "/data/tv/Show/ep1.mkv", NewPath: "/data/tv/Show/Show - S01E01.mkv"},
+		{Path: "/data/tv/Show/ep1.en.srt", NewPath: "/data/tv/Show/Show - S01E01.en.srt"},
+	}
+	if fmt.Sprint(got) != fmt.Sprint(want) {
+		t.Errorf("moves = %v; want %v", got, want)
+	}
+	if len(a.requests) != 1 || a.requests[0].Method != http.MethodPost || a.requests[0].URL.RawQuery != "dry_run=false" ||
+		a.requests[0].Header.Get("X-Api-Key") != "key" {
+		t.Errorf("requests = %d, first %s %s; want one POST with dry_run=false", len(a.requests), a.requests[0].Method, a.requests[0].URL)
+	}
+}
+
+func TestClient_RenameSaysWhenTheAppRefused(t *testing.T) {
+	for name, c := range map[string]struct {
+		code    int
+		body    string
+		refused string // part of the refusal; empty for a plain error
+	}{
+		"app's reason":     {422, `{"detail":"rename failed","errors":[{"message":"target exists: /data/x.mkv"}]}`, "target exists"},
+		"title gone":       {0, "", "no longer has this title"},
+		"only previewed":   {200, `{"dry_run":true,"renamed":[]}`, "only previewed"},
+		"server error":     {500, `{}`, ""},
+		"unreadable":       {200, `<html>`, ""},
+		"not a whole path": {200, `{"dry_run":false,"renamed":[{"file_id":"f","old_path":"/a","new_path":"b"}]}`, ""},
+	} {
+		a := newApp(t)
+		if c.code != 0 {
+			a.answers["/api/v1/movies/m1/rename"] = c.body
+			a.codes["/api/v1/movies/m1/rename"] = c.code
+		}
+		got, err := NewClient(nil).Rename(context.Background(), "movies", a.srv.URL, "key", "m1")
+		var refused *AppRefusedError
+		if err == nil || got != nil {
+			t.Errorf("%s: got %v, err %v; want an error and no moves", name, got, err)
+		} else if errors.As(err, &refused) != (c.refused != "") || !strings.Contains(err.Error(), c.refused) {
+			t.Errorf("%s: err = %v; want refusal %q", name, err, c.refused)
+		}
 	}
 }
 
@@ -150,6 +203,19 @@ type fakeAsker struct {
 	answers map[string][]Proposal
 	errs    map[string]error
 	asked   map[string][]string
+
+	// What Rename answers, the titles it was called for, and what
+	// Proposals answers once it has been called.
+	moves       []Move
+	renameErr   error
+	renamed     []string
+	afterRename []Proposal
+}
+
+func (f *fakeAsker) Rename(_ context.Context, kind, _, _, titleID string) ([]Move, error) {
+	f.renamed = append(f.renamed, titleID)
+	f.answers[kind] = f.afterRename
+	return f.moves, f.renameErr
 }
 
 func (f *fakeAsker) Proposals(_ context.Context, kind, _, _ string, titleIDs []string) ([]Proposal, error) {
@@ -352,5 +418,218 @@ func TestRefresh_SourceWithoutAFileListIsNotAsked(t *testing.T) {
 	}
 	if pilot := e.source(e.list("", 0), "pilot"); pilot.CheckedAt != "" {
 		t.Errorf("pilot = %+v; want never checked", pilot)
+	}
+}
+
+const (
+	heatOld = "/data/movies/Heat.1995.720p/heat.mkv"
+	heatNew = "/data/movies/Heat.1995.720p/Heat (1995).mkv"
+)
+
+// listed puts heat-a in the list as Prism's answer to the last scan.
+func (e *env) listed() {
+	e.t.Helper()
+	e.asker.answers["movies"] = []Proposal{{FileID: "o-heat-a", TitleID: "m-heat", Path: heatOld, NewPath: heatNew}}
+	e.svc.Refresh(context.Background())
+	if rep := e.list("", 0); rep.Total != 1 || rep.Files[0].TitleID != "m-heat" {
+		e.t.Fatalf("list = %+v; want heat-a of title m-heat", rep.Files)
+	}
+}
+
+func (e *env) pathOf(table, where string) string {
+	e.t.Helper()
+	var p string
+	if err := e.db.QueryRow(`SELECT path FROM ` + table + ` WHERE ` + where).Scan(&p); err != nil {
+		e.t.Fatal(err)
+	}
+	return p
+}
+
+func refusal(err error) string {
+	var r *RefusedError
+	if errors.As(err, &r) {
+		return r.Reason
+	}
+	return ""
+}
+
+func TestRename_TheAppRenamesAndAtlasRecordsTheNewNames(t *testing.T) {
+	e := newEnv(t)
+	e.listed()
+	woken := 0
+	e.svc.SetAfterRename(func() { woken++ })
+	e.asker.moves = []Move{{Path: heatOld, NewPath: heatNew}}
+
+	got, err := e.svc.Rename(context.Background(), "heat-a")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.App != "prism" || len(got.Files) != 1 || fmt.Sprint(e.asker.renamed) != "[m-heat]" {
+		t.Errorf("renamed = %+v, asked for %v; want one file, one request for m-heat", got, e.asker.renamed)
+	}
+	// The row keeps its id and takes the new name, so the next scan
+	// finds the file it knows and nothing looks deleted.
+	var rel, dir, name string
+	if err := e.db.QueryRow(`SELECT rel_path, dir, name FROM files WHERE id = 'heat-a' AND path = ?`, heatNew).Scan(&rel, &dir, &name); err != nil {
+		t.Fatalf("heat-a does not have its new path: %v", err)
+	}
+	if rel != "Heat.1995.720p/Heat (1995).mkv" || dir != "/data/movies/Heat.1995.720p" || name != "Heat (1995).mkv" {
+		t.Errorf("rel %q, dir %q, name %q; want them to follow the new path", rel, dir, name)
+	}
+	if p := e.pathOf("owner_records", "owner_file_id = 'o-heat-a'"); p != heatNew {
+		t.Errorf("Prism's record has %q; want the new path, so the file stays tracked", p)
+	}
+	if rep := e.list("", 0); rep.Total != 0 {
+		t.Errorf("list = %+v; want the renamed title gone from it", rep.Files)
+	}
+	if woken != 1 {
+		t.Errorf("a scan was started %d times; want once", woken)
+	}
+}
+
+// A person agreed to the names they were shown. When the app would now
+// do something else, nothing is renamed and the list is corrected.
+func TestRename_NothingIsRenamedWhenTheListIsNoLongerTrue(t *testing.T) {
+	other := "/data/movies/Heat.1995.720p/Heat (1995) Bluray-720p.mkv"
+	for name, now := range map[string][]Proposal{
+		"another name": {{FileID: "o-heat-a", TitleID: "m-heat", Path: heatOld, NewPath: other}},
+		"one more file": {
+			{FileID: "o-heat-a", TitleID: "m-heat", Path: heatOld, NewPath: heatNew},
+			{FileID: "o-heat-b", TitleID: "m-heat", Path: "/data/movies/Heat (1995)/Heat.1995.1080p.BluRay.mkv", NewPath: "/data/movies/Heat (1995)/Heat (1995).mkv"},
+		},
+		"nothing any more": nil,
+	} {
+		e := newEnv(t)
+		e.listed()
+		e.asker.answers["movies"] = now
+		_, err := e.svc.Rename(context.Background(), "heat-a")
+		if !strings.Contains(refusal(err), "has changed") {
+			t.Errorf("%s: err = %v; want a refusal saying the list has changed", name, err)
+		}
+		if len(e.asker.renamed) != 0 {
+			t.Errorf("%s: the app was asked to rename", name)
+		}
+		if rep := e.list("", 0); rep.Total != len(now) {
+			t.Errorf("%s: list has %d files; want it corrected to %d", name, rep.Total, len(now))
+		}
+	}
+}
+
+func TestRename_RefusedWithoutAskingForARename(t *testing.T) {
+	e := newEnv(t)
+	e.listed()
+	e.exec(`INSERT INTO name_proposals (source_id, owner_file_id, path, new_path) VALUES ('prism', 'o-ronin', '/data/movies/Ronin (1998)/Ronin (1998) Bluray-1080p.mkv', '/data/movies/Ronin (1998)/Ronin.mkv')`)
+	e.exec(`INSERT INTO name_proposals (source_id, owner_file_id, title_id, path, new_path) VALUES ('prism', 'o-gone', 'm-gone', '/data/movies/Gone/gone.mkv', '/data/movies/Gone/Gone.mkv')`)
+	ctx := context.Background()
+
+	if _, err := e.svc.Rename(ctx, "nope"); !errors.Is(err, ErrFileNotFound) {
+		t.Errorf("unknown file: err = %v; want ErrFileNotFound", err)
+	}
+	for id, want := range map[string]string{
+		"loose": "no app would rename",    // untracked
+		"wire":  "no app would rename",    // tracked, already well named
+		"gone":  "did not find",           // not on disk at the last scan
+		"ronin": "made again by the next", // listed before titles were recorded
+	} {
+		if _, err := e.svc.Rename(ctx, id); !strings.Contains(refusal(err), want) {
+			t.Errorf("%s: err = %v; want a refusal with %q", id, err, want)
+		}
+	}
+
+	var unreachable *UnreachableError
+	e.asker.errs["movies"] = errors.New("connection refused")
+	if _, err := e.svc.Rename(ctx, "heat-a"); !errors.As(err, &unreachable) {
+		t.Errorf("app not answering the check: err = %v; want UnreachableError", err)
+	}
+	e.disc.err = pulse.ErrNotConnected
+	if _, err := e.svc.Rename(ctx, "heat-a"); !errors.As(err, &unreachable) {
+		t.Errorf("Pulse down: err = %v; want UnreachableError", err)
+	}
+	e.disc.err, e.disc.peers = nil, e.disc.peers[1:]
+	if _, err := e.svc.Rename(ctx, "heat-a"); !errors.As(err, &unreachable) {
+		t.Errorf("Prism gone from Pulse: err = %v; want UnreachableError", err)
+	}
+	if len(e.asker.renamed) != 0 {
+		t.Errorf("the app was asked to rename %v; want never", e.asker.renamed)
+	}
+}
+
+// An app that stops part-way has renamed some files. Atlas does not
+// guess which: it asks what is left, says so, and starts a scan.
+func TestRename_AppThatStopsPartWay(t *testing.T) {
+	e := newEnv(t)
+	e.listed()
+	woken := 0
+	e.svc.SetAfterRename(func() { woken++ })
+	e.asker.renameErr = &AppRefusedError{Detail: "target exists: " + heatNew}
+	e.asker.afterRename = []Proposal{{FileID: "o-heat-a", TitleID: "m-heat", Path: heatOld, NewPath: heatNew}}
+
+	_, err := e.svc.Rename(context.Background(), "heat-a")
+	if got := refusal(err); !strings.Contains(got, "target exists") || !strings.Contains(got, "prism") {
+		t.Errorf("err = %v; want a refusal with the app's name and reason", err)
+	}
+	if p := e.pathOf("files", "id = 'heat-a'"); p != heatOld {
+		t.Errorf("heat-a has %q; a rename that was not confirmed must not be recorded", p)
+	}
+	if rep := e.list("", 0); rep.Total != 1 || woken != 1 {
+		t.Errorf("list has %d files, scans started %d; want what is left listed and one scan", rep.Total, woken)
+	}
+
+	// An answer that cannot be read: it is not known what happened.
+	e.asker.renameErr = errors.New("unreadable answer")
+	var unreachable *UnreachableError
+	if _, err := e.svc.Rename(context.Background(), "heat-a"); !errors.As(err, &unreachable) || woken != 2 {
+		t.Errorf("err = %v, scans %d; want UnreachableError and a second scan", err, woken)
+	}
+}
+
+// Only a move inside one library of the app, to a path with no row, is
+// recorded. The rest is left for the scan to find.
+func TestRename_RecordsOnlyMovesItCanPlace(t *testing.T) {
+	e := newEnv(t)
+	e.listed()
+	taken := "/data/movies/Heat (1995)/Heat.1995.1080p.BluRay.mkv" // heat-b is there
+	for name, to := range map[string]string{
+		"outside the library": "/data/elsewhere/Heat (1995).mkv",
+		"not a clean path":    "/data/movies/../tv/Heat (1995).mkv",
+		"a path with a row":   taken,
+	} {
+		e.asker.answers["movies"] = []Proposal{{FileID: "o-heat-a", TitleID: "m-heat", Path: heatOld, NewPath: heatNew}}
+		e.svc.Refresh(context.Background())
+		e.asker.moves = []Move{{Path: heatOld, NewPath: to}}
+		if _, err := e.svc.Rename(context.Background(), "heat-a"); err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		if p := e.pathOf("files", "id = 'heat-a'"); p != heatOld {
+			t.Errorf("%s: heat-a has %q; want its row left for the scan", name, p)
+		}
+		if p := e.pathOf("owner_records", "owner_file_id = 'o-heat-a'"); p != heatOld {
+			t.Errorf("%s: Prism's record has %q; want it untouched", name, p)
+		}
+	}
+}
+
+// Prism does not say which subtitle files it moves. Those beside the
+// video and named after it are counted, so the page can warn.
+func TestList_CountsSubtitleFilesTheAppDidNotMention(t *testing.T) {
+	e := newEnv(t)
+	sub := func(id, name string) {
+		e.exec(`INSERT INTO files (id, library_id, path, rel_path, dir, name, ext, class, size_bytes, mtime_ns, first_seen_at, last_seen_at)
+		        VALUES (?, 'lib-prism', ?, ?, '/data/movies/Heat.1995.720p', ?, '.srt', 'subtitle', 1, 1, ?, ?)`,
+			id, "/data/movies/Heat.1995.720p/"+name, name, name, at, at)
+	}
+	sub("s1", "heat.en.srt")
+	sub("s2", "heat.srt")
+	sub("s3", "heat2.en.srt") // another video's
+	e.exec(`UPDATE files SET dir = '/data/movies/Heat.1995.720p', name = 'heat.mkv' WHERE id = 'heat-a'`)
+	e.listed()
+	if f := e.list("", 0).Files[0]; f.LeftBehind != 2 {
+		t.Errorf("left behind = %d; want 2", f.LeftBehind)
+	}
+	// When the app lists the subtitles it moves, it is taken at its word.
+	e.asker.answers["movies"][0].ExtraFiles = 2
+	e.svc.Refresh(context.Background())
+	if f := e.list("", 0).Files[0]; f.LeftBehind != 0 {
+		t.Errorf("left behind = %d; want 0 when the app moves the subtitles itself", f.LeftBehind)
 	}
 }
