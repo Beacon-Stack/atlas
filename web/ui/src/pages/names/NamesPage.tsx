@@ -103,8 +103,8 @@ export function renameQuestion(file: NameFile, all: NameFile[], app: string) {
   if (left > 0) {
     parts.push(
       left === 1
-        ? `1 subtitle file beside the video may keep its old name.`
-        : `${left} subtitle files beside the videos may keep their old names.`,
+        ? `1 subtitle file beside the video may not be renamed with it. It is not deleted, but a player stops matching it to the video until you give it the same new name.`
+        : `${left} subtitle files beside the videos may not be renamed with them. They are not deleted, but a player stops matching them to the videos until you give them the same new names.`,
     );
   }
   if (title.some((f) => f.name_taken)) {
@@ -161,11 +161,11 @@ function FileRow({
             <StatusPill tone="idle">Moves to another folder</StatusPill>
           )}
           {file.left_behind > 0 && (
-            <span title="These sit beside the video and are named after it. The app did not say it would rename them, so they may keep the old name and stop being matched to the video.">
+            <span title="Nothing is deleted. These sit beside the video and share its name. The app did not say it would rename them too, so they may keep the old name. A player then stops matching them to the video until you give them the same new name.">
               <StatusPill tone="warn">
                 {file.left_behind === 1
-                  ? "1 subtitle file may be left behind"
-                  : `${file.left_behind} subtitle files may be left behind`}
+                  ? "1 subtitle file may not be renamed"
+                  : `${file.left_behind} subtitle files may not be renamed`}
               </StatusPill>
             </span>
           )}
