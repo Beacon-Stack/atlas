@@ -197,7 +197,7 @@ describe("renaming", () => {
     expect(q.confirmLabel).toBe("Rename 2 files");
     expect(q.message).toContain("Pilot will rename 2 files of The Wire (2002)");
     expect(q.message).toContain("a whole title at once");
-    expect(q.message).toContain("2 subtitle files beside the videos may keep their old names");
+    expect(q.message).toContain("2 subtitle files beside the videos may not be renamed with them. They are not deleted");
     expect(q.message).toContain("A file whose new name is taken is left as it is");
     expect(q.message).toContain("Atlas changes no file itself");
 
@@ -235,6 +235,12 @@ describe("renaming", () => {
     await userEvent.click(await screen.findByRole("button", { name: "Rename in Prism" }));
     await userEvent.click(await screen.findByRole("button", { name: "Rename 1 file" }));
     expect((await screen.findByRole("alert")).textContent).toContain("has changed since the list was made");
+  });
+
+  it("says a subtitle file keeps its name, not that it is lost", async () => {
+    renderWith({ ...report, files: [{ ...heat, left_behind: 1 }], total: 1 });
+    expect(await screen.findByText("1 subtitle file may not be renamed")).toBeTruthy();
+    expect(screen.queryByText(/left behind/)).toBeNull();
   });
 
   it("offers no rename for a list made before titles were recorded", async () => {
