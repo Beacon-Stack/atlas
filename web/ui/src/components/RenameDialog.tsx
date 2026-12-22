@@ -25,15 +25,15 @@ export interface RenameQuestion {
   confirmLabel: string;
 }
 
-const MOST = 8; // changes shown; a series can have hundreds
-const MOST_JUNK = 8; // files shown per kind until "Show all"
+const MOST = 8; // renames shown; a series can have hundreds
 
-const kinds: { kind: JunkKind; label: string }[] = [
-  { kind: "text", label: "Text and leftovers" },
-  { kind: "sample", label: "Sample videos" },
-  { kind: "archive", label: "Archive parts" },
-  { kind: "image", label: "Images" },
-];
+const kindLabel: Record<JunkKind, string> = {
+  text: "Text",
+  sample: "Sample",
+  archive: "Archive",
+  image: "Image",
+};
+const kindOrder: JunkKind[] = ["text", "sample", "archive", "image"];
 
 const files = (n: number) => (n === 1 ? "1 file" : `${n} files`);
 
@@ -45,149 +45,8 @@ export function confirmLabel(q: RenameQuestion, ticked: number): string {
     : q.confirmLabel;
 }
 
-const link = {
-  background: "none",
-  border: "none",
-  padding: 0,
-  fontSize: 12,
-  color: "var(--color-accent)",
-  cursor: "pointer",
-} as const;
-
-function JunkList({
-  junk,
-  app,
-  ticked,
-  setTicked,
-  alone,
-}: {
-  junk: JunkFile[];
-  app: string;
-  ticked: Set<string>;
-  setTicked: (next: Set<string>) => void;
-  /** Nothing is renamed; the list is the whole question. */
-  alone: boolean;
-}) {
-  const [open, setOpen] = useState<Set<JunkKind>>(new Set());
-  const toggle = (ids: string[], on: boolean) => {
-    const next = new Set(ticked);
-    for (const id of ids) {
-      if (on) next.add(id);
-      else next.delete(id);
-    }
-    setTicked(next);
-  };
-  const chosen = junk.filter((j) => ticked.has(j.file_id));
-  const freed = chosen.reduce((n, j) => n + (j.linked ? 0 : j.size_bytes), 0);
-  return (
-    <div style={{ marginTop: 18 }}>
-      <div style={{ display: "flex", alignItems: "baseline", gap: 12 }}>
-        <div style={label}>
-          {alone ? "Remove from this folder" : "Also remove from this folder"}
-        </div>
-        <button
-          type="button"
-          style={link}
-          onClick={() => setTicked(new Set(junk.map((j) => j.file_id)))}
-        >
-          Select all
-        </button>
-        <button type="button" style={link} onClick={() => setTicked(new Set())}>
-          Select none
-        </button>
-      </div>
-      {kinds.map(({ kind, label: kindLabel }) => {
-        const group = junk.filter((j) => j.kind === kind);
-        if (group.length === 0) return null;
-        const ids = group.map((j) => j.file_id);
-        const on = ids.filter((id) => ticked.has(id)).length;
-        const shown = open.has(kind) ? group : group.slice(0, MOST_JUNK);
-        const size = group.reduce((n, j) => n + j.size_bytes, 0);
-        return (
-          <fieldset
-            key={kind}
-            style={{ border: "none", margin: "10px 0 0", padding: 0 }}
-          >
-            <legend style={{ padding: 0 }}>
-              <label style={{ ...name, display: "flex", gap: 8 }}>
-                <input
-                  type="checkbox"
-                  checked={on === ids.length}
-                  ref={(el) => {
-                    if (el) el.indeterminate = on > 0 && on < ids.length;
-                  }}
-                  onChange={(e) => toggle(ids, e.target.checked)}
-                />
-                <span style={{ color: "var(--color-text-primary)" }}>
-                  {kindLabel}
-                </span>
-                <span style={{ color: "var(--color-text-muted)" }}>
-                  {files(group.length)}, {formatBytes(size)}
-                </span>
-              </label>
-            </legend>
-            {shown.map((j) => (
-              <label
-                key={j.file_id}
-                style={{
-                  ...name,
-                  display: "flex",
-                  gap: 8,
-                  margin: "4px 0 0 22px",
-                  color: "var(--color-text-secondary)",
-                }}
-              >
-                <input
-                  type="checkbox"
-                  aria-label={j.name}
-                  checked={ticked.has(j.file_id)}
-                  onChange={(e) => toggle([j.file_id], e.target.checked)}
-                />
-                <span style={{ flex: 1 }}>
-                  {j.name}
-                  {j.linked && (
-                    <span style={{ color: "var(--color-text-muted)" }}>
-                      {" "}
-                      (has another name elsewhere: removing it frees no space)
-                    </span>
-                  )}
-                </span>
-                <span
-                  style={{
-                    color: "var(--color-text-muted)",
-                    whiteSpace: "nowrap",
-                  }}
-                >
-                  {formatBytes(j.size_bytes)}
-                </span>
-              </label>
-            ))}
-            {group.length > shown.length && (
-              <button
-                type="button"
-                style={{ ...link, margin: "6px 0 0 22px" }}
-                onClick={() => setOpen(new Set(open).add(kind))}
-              >
-                Show all {group.length}
-              </button>
-            )}
-          </fieldset>
-        );
-      })}
-      <p style={text}>
-        {chosen.length === 0
-          ? "No file is ticked, so none is removed."
-          : `${app} moves ${
-              chosen.length === 1
-                ? "this 1 file"
-                : `these ${chosen.length} files`
-            } to its recycle bin, which frees ${formatBytes(freed)} once the bin is emptied. Until then each can be put back by hand.`}
-      </p>
-    </div>
-  );
-}
-
-const label = {
+const heading = {
+  margin: "20px 0 8px",
   fontSize: 11,
   fontWeight: 600,
   letterSpacing: "0.04em",
@@ -195,11 +54,36 @@ const label = {
   color: "var(--color-text-muted)",
 } as const;
 
-const name = {
-  margin: 0,
+const frame = {
+  border: "1px solid var(--color-border-subtle)",
+  borderRadius: 6,
+  overflow: "hidden",
+} as const;
+
+const table = {
+  width: "100%",
+  borderCollapse: "collapse",
   fontSize: 13,
-  lineHeight: 1.45,
+  tableLayout: "fixed",
+} as const;
+
+const th = {
+  padding: "7px 12px",
+  fontSize: 12,
+  fontWeight: 500,
+  textAlign: "left",
+  color: "var(--color-text-muted)",
+  background: "var(--color-bg-elevated)",
+  position: "sticky",
+  top: 0,
+} as const;
+
+const td = {
+  padding: "7px 12px",
+  borderTop: "1px solid var(--color-border-subtle)",
+  verticalAlign: "top",
   overflowWrap: "anywhere",
+  lineHeight: 1.4,
 } as const;
 
 const text = {
@@ -209,36 +93,172 @@ const text = {
   color: "var(--color-text-secondary)",
 } as const;
 
-function Change({ change }: { change: RenameChange }) {
-  const here = "(directly in the library folder)";
+const here = "(the library folder)";
+
+/** What is renamed: one row per folder or file, before and after. */
+function Renames({ changes }: { changes: RenameChange[] }) {
+  const more = changes.length - MOST;
   return (
-    <div
-      style={{
-        padding: "10px 12px",
-        borderRadius: 6,
-        border: "1px solid var(--color-border-subtle)",
-        background: "var(--color-bg-elevated)",
-      }}
-    >
-      <div style={label}>{change.what === "folder" ? "Folder" : "File"}</div>
-      <dl
-        style={{
-          display: "grid",
-          gridTemplateColumns: "auto 1fr",
-          gap: "4px 12px",
-          margin: "6px 0 0",
-        }}
-      >
-        <dt style={{ ...name, color: "var(--color-text-muted)" }}>Before</dt>
-        <dd style={{ ...name, color: "var(--color-text-secondary)" }}>
-          {change.from || here}
-        </dd>
-        <dt style={{ ...name, color: "var(--color-text-muted)" }}>After</dt>
-        <dd style={{ ...name, color: "var(--color-text-primary)" }}>
-          {change.to || here}
-        </dd>
-      </dl>
-    </div>
+    <>
+      <h4 style={heading}>Rename</h4>
+      <div style={frame}>
+        <table style={table} aria-label="What is renamed">
+          <colgroup>
+            <col style={{ width: 70 }} />
+            <col />
+            <col />
+          </colgroup>
+          <thead>
+            <tr>
+              <th style={th} />
+              <th style={th}>Before</th>
+              <th style={th}>After</th>
+            </tr>
+          </thead>
+          <tbody>
+            {changes.slice(0, MOST).map((c) => (
+              <tr key={`${c.what}:${c.from}`}>
+                <td style={{ ...td, color: "var(--color-text-muted)" }}>
+                  {c.what === "folder" ? "Folder" : "File"}
+                </td>
+                <td style={{ ...td, color: "var(--color-text-secondary)" }}>
+                  {c.from || here}
+                </td>
+                <td style={{ ...td, color: "var(--color-text-primary)" }}>
+                  {c.to || here}
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+      {more > 0 && (
+        <p style={text}>And {more} more, as listed on the Names page.</p>
+      )}
+    </>
+  );
+}
+
+/** The clutter that can go: one row per file, with a checkbox. */
+function Removals({
+  junk,
+  app,
+  ticked,
+  setTicked,
+}: {
+  junk: JunkFile[];
+  app: string;
+  ticked: Set<string>;
+  setTicked: (next: Set<string>) => void;
+}) {
+  const rows = [...junk].sort(
+    (a, b) =>
+      kindOrder.indexOf(a.kind) - kindOrder.indexOf(b.kind) ||
+      a.name.localeCompare(b.name),
+  );
+  const chosen = junk.filter((j) => ticked.has(j.file_id));
+  const freed = chosen.reduce((n, j) => n + (j.linked ? 0 : j.size_bytes), 0);
+  const all = chosen.length === junk.length;
+  const toggle = (id: string, on: boolean) => {
+    const next = new Set(ticked);
+    if (on) next.add(id);
+    else next.delete(id);
+    setTicked(next);
+  };
+  return (
+    <>
+      <h4 style={heading}>Remove</h4>
+      <div style={{ ...frame, maxHeight: 264, overflowY: "auto" }}>
+        <table style={table} aria-label="Files to remove">
+          <colgroup>
+            <col style={{ width: 38 }} />
+            <col />
+            <col style={{ width: 84 }} />
+            <col style={{ width: 84 }} />
+          </colgroup>
+          <thead>
+            <tr>
+              <th style={th}>
+                <input
+                  type="checkbox"
+                  aria-label="All files"
+                  checked={all}
+                  ref={(el) => {
+                    if (el) el.indeterminate = chosen.length > 0 && !all;
+                  }}
+                  onChange={(e) =>
+                    setTicked(
+                      new Set(
+                        e.target.checked ? junk.map((j) => j.file_id) : [],
+                      ),
+                    )
+                  }
+                />
+              </th>
+              <th style={th}>File</th>
+              <th style={th}>Kind</th>
+              <th style={{ ...th, textAlign: "right" }}>Size</th>
+            </tr>
+          </thead>
+          <tbody>
+            {rows.map((j) => {
+              const on = ticked.has(j.file_id);
+              return (
+                <tr key={j.file_id}>
+                  <td style={td}>
+                    <input
+                      type="checkbox"
+                      aria-label={j.name}
+                      checked={on}
+                      onChange={(e) => toggle(j.file_id, e.target.checked)}
+                    />
+                  </td>
+                  <td
+                    style={{
+                      ...td,
+                      color: on
+                        ? "var(--color-text-primary)"
+                        : "var(--color-text-muted)",
+                    }}
+                  >
+                    {j.name}
+                  </td>
+                  <td style={{ ...td, color: "var(--color-text-secondary)" }}>
+                    {kindLabel[j.kind]}
+                  </td>
+                  <td
+                    style={{
+                      ...td,
+                      textAlign: "right",
+                      whiteSpace: "nowrap",
+                      color: "var(--color-text-secondary)",
+                    }}
+                    title={
+                      j.linked
+                        ? "This file has another name elsewhere, so removing it frees no space."
+                        : undefined
+                    }
+                  >
+                    {formatBytes(j.size_bytes)}
+                    {j.linked && " *"}
+                  </td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      </div>
+      <p style={text}>
+        {chosen.length === 0
+          ? "No file is ticked, so none is removed."
+          : `${chosen.length} of ${junk.length} ticked. ${app} moves them to its recycle bin, which frees ${formatBytes(freed)} once the bin is emptied.`}
+      </p>
+      {junk.some((j) => j.linked) && (
+        <p style={{ ...text, marginTop: 4, fontSize: 12 }}>
+          * has another name elsewhere, so removing it frees no space.
+        </p>
+      )}
+    </>
   );
 }
 
@@ -282,10 +302,9 @@ export function useRenameDialog(): {
     fontSize: 13,
     cursor: "pointer",
   } as const;
-  const more = question ? question.changes.length - MOST : 0;
 
   const dialog = question && (
-    <Modal onClose={() => close(false)} width={620}>
+    <Modal onClose={() => close(false)} width={720}>
       <div style={{ padding: 24, overflowY: "auto" }}>
         <h3
           style={{
@@ -298,28 +317,13 @@ export function useRenameDialog(): {
           {question.title}
         </h3>
         <p style={text}>{question.lead}</p>
-        <div
-          style={{
-            display: "flex",
-            flexDirection: "column",
-            gap: 8,
-            marginTop: 14,
-          }}
-        >
-          {question.changes.slice(0, MOST).map((c) => (
-            <Change key={`${c.what}:${c.from}`} change={c} />
-          ))}
-        </div>
-        {more > 0 && (
-          <p style={text}>And {more} more, as listed on the Names page.</p>
-        )}
+        {question.changes.length > 0 && <Renames changes={question.changes} />}
         {junk.length > 0 && (
-          <JunkList
+          <Removals
             junk={junk}
             app={question.app ?? "The app"}
             ticked={ticked}
             setTicked={setTicked}
-            alone={!!question.cleanupOnly}
           />
         )}
         {question.notes.map((n) => (
