@@ -92,14 +92,22 @@ export function useRenameFlow(): {
       setOutcome(undefined);
 
       const said: string[] = [];
+      // A file the app could not move makes the whole a failure to
+      // look at, whatever else went through.
+      let trouble = false;
       if (ids.length > 0) {
         try {
-          said.push(
-            removedText(
-              await cleanup.mutateAsync({ fileId, fileIds: ids }),
-              app,
-            ),
-          );
+          const done = await cleanup.mutateAsync({ fileId, fileIds: ids });
+          said.push(removedText(done, app));
+          trouble = done.failed.length > 0;
+          // Nothing went at all: stop, as when the app refuses.
+          if (done.files === 0) {
+            setOutcome({
+              ok: false,
+              text: renames ? `${said[0]} Nothing was renamed.` : said[0],
+            });
+            return;
+          }
         } catch (err) {
           setOutcome({
             ok: false,
@@ -116,7 +124,7 @@ export function useRenameFlow(): {
           return;
         }
       }
-      setOutcome({ ok: true, text: said.join(" ") });
+      setOutcome({ ok: !trouble, text: said.join(" ") });
     } finally {
       setBusy(false);
     }
