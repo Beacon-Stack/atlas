@@ -1,6 +1,8 @@
 import { useState, type CSSProperties } from "react";
 import { Link } from "react-router-dom";
 import PageHeader from "@beacon-shared/PageHeader";
+import { useConfirm } from "@beacon-shared/ConfirmDialog";
+import { APIError } from "@/api/client";
 import TableScroll from "@beacon-shared/TableScroll";
 import { card } from "@/lib/styles";
 import { timeAgo } from "@/lib/utils";
@@ -8,7 +10,12 @@ import { nameChange } from "@/lib/names";
 import { useRowLink } from "@/lib/rowLink";
 import StatusPill from "@/components/StatusPill";
 import { useLibraries, type Library } from "@/api/libraries";
-import { useNamesReport, type NameFile, type NameSource } from "@/api/names";
+import {
+  useNamesReport,
+  useRename,
+  type NameFile,
+  type NameSource,
+} from "@/api/names";
 
 const PAGE = 500;
 const MOST = 5000; // the most the server returns
@@ -57,6 +64,9 @@ export function fileTitle(f: NameFile): string {
   return f.year ? `${f.title} (${f.year})` : f.title;
 }
 
+const fileTitleOnly = (f: NameFile) =>
+  f.year ? `${f.title} (${f.year})` : f.title;
+
 /** One line on how an app's list stands. */
 export function sourceLine(s: NameSource): string {
   const app = appName(s.name);
@@ -74,7 +84,53 @@ export function sourceLine(s: NameSource): string {
     : `${count} Asked ${timeAgo(s.checked_at)}.`;
 }
 
-function FileRow({ file, library }: { file: NameFile; library?: Library }) {
+/**
+ * What a person agrees to before an app renames. The apps rename by
+ * title, so it names every file of the title that is in the list.
+ */
+export function renameQuestion(file: NameFile, all: NameFile[], app: string) {
+  const title = all.filter(
+    (f) => f.source_id === file.source_id && f.title_id === file.title_id,
+  );
+  const n = Math.max(title.length, 1);
+  const name = file.year ? `${file.title} (${file.year})` : file.title;
+  const parts = [
+    n === 1
+      ? `${app} will rename 1 file of ${name} to the name shown.`
+      : `${app} will rename ${n} files of ${name} to the names shown: it renames a whole title at once.`,
+  ];
+  const left = title.reduce((sum, f) => sum + f.left_behind, 0);
+  if (left > 0) {
+    parts.push(
+      left === 1
+        ? `1 subtitle file beside the video may keep its old name.`
+        : `${left} subtitle files beside the videos may keep their old names.`,
+    );
+  }
+  if (title.some((f) => f.name_taken)) {
+    parts.push("A file whose new name is taken is left as it is.");
+  }
+  parts.push(`Atlas changes no file itself; ${app} does.`);
+  return {
+    title: `Rename in ${app}?`,
+    message: parts.join(" "),
+    confirmLabel: n === 1 ? "Rename 1 file" : `Rename ${n} files`,
+    danger: false,
+  };
+}
+
+function FileRow({
+  file,
+  library,
+  onRename,
+  busy,
+}: {
+  file: NameFile;
+  library?: Library;
+  onRename: (file: NameFile) => void;
+  /** A rename is being asked for; one at a time. */
+  busy: boolean;
+}) {
   const change = nameChange(file.path, file.new_path, library?.root_path ?? "");
   const row = useRowLink(`/browse/${file.file_id}`);
   return (
@@ -104,6 +160,15 @@ function FileRow({ file, library }: { file: NameFile; library?: Library }) {
           {file.folder_changes && (
             <StatusPill tone="idle">Moves to another folder</StatusPill>
           )}
+          {file.left_behind > 0 && (
+            <span title="These sit beside the video and are named after it. The app did not say it would rename them, so they may keep the old name and stop being matched to the video.">
+              <StatusPill tone="warn">
+                {file.left_behind === 1
+                  ? "1 subtitle file may be left behind"
+                  : `${file.left_behind} subtitle files may be left behind`}
+              </StatusPill>
+            </span>
+          )}
           {file.extra_files > 0 && (
             <StatusPill tone="idle">
               {file.extra_files === 1
@@ -112,6 +177,28 @@ function FileRow({ file, library }: { file: NameFile; library?: Library }) {
             </StatusPill>
           )}
         </div>
+      </td>
+      <td style={{ ...td, whiteSpace: "nowrap" }}>
+        {file.title_id ? (
+          <button
+            type="button"
+            style={{ ...control, cursor: busy ? "default" : "pointer" }}
+            disabled={busy}
+            onClick={(e) => {
+              e.stopPropagation();
+              onRename(file);
+            }}
+          >
+            Rename in {appName(library?.source_name ?? "")}
+          </button>
+        ) : (
+          <span
+            style={muted}
+            title="This list was made before Atlas could ask for a rename. The next scan makes it again."
+          >
+            After the next scan
+          </span>
+        )}
       </td>
     </tr>
   );
@@ -123,8 +210,38 @@ export default function NamesPage() {
   const [limit, setLimit] = useState(PAGE);
   const report = useNamesReport(libraryId, limit);
 
+  const confirm = useConfirm();
+  const rename = useRename();
+  // What the last rename came to. It stays until the next one: a
+  // refusal says which files may have been renamed all the same.
+  const [outcome, setOutcome] = useState<{ ok: boolean; text: string }>();
+
   const libs = libraries.data?.libraries ?? [];
   const r = report.data;
+
+  const askRename = async (file: NameFile) => {
+    const lib = libs.find((l) => l.id === file.library_id);
+    const app = appName(lib?.source_name ?? "");
+    if (!(await confirm(renameQuestion(file, r?.files ?? [], app)))) return;
+    setOutcome(undefined);
+    rename.mutate(file.file_id, {
+      onSuccess: (done) => {
+        const n = done.files.length;
+        setOutcome({
+          ok: true,
+          text:
+            n === 0
+              ? `${app} renamed nothing.`
+              : `${app} renamed ${n === 1 ? "1 file" : `${n} files`} of ${fileTitleOnly(file)}.`,
+        });
+      },
+      onError: (err) =>
+        setOutcome({
+          ok: false,
+          text: (err instanceof APIError && err.detail) || err.message,
+        }),
+    });
+  };
 
   return (
     <div style={{ padding: 24, maxWidth: 1400 }}>
@@ -163,8 +280,9 @@ export default function NamesPage() {
       {r && (
         <div style={{ ...card, marginBottom: 16, fontSize: 13 }}>
           <p style={{ margin: 0 }}>
-            This is a preview. Nothing has been renamed, and Atlas renames
-            nothing: each app was asked what it would do, and changed no file.
+            Each app was asked what it would rename, and changed no file. Atlas
+            renames nothing itself: "Rename" asks the app to do it, for every
+            file of that movie or series at once.
           </p>
           {r.sources.length === 0 && (
             <p style={{ ...muted, marginTop: 8 }}>
@@ -195,6 +313,22 @@ export default function NamesPage() {
         </div>
       )}
 
+      {outcome && (
+        <div
+          role={outcome.ok ? "status" : "alert"}
+          style={{
+            ...card,
+            marginBottom: 16,
+            fontSize: 13,
+            color: outcome.ok
+              ? "var(--color-text-primary)"
+              : "var(--color-danger)",
+          }}
+        >
+          {outcome.text}
+        </div>
+      )}
+
       {r && r.total === 0 && r.sources.some((s) => s.checked_at) && (
         <div style={{ ...card, padding: 40, textAlign: "center" }}>
           <p style={{ margin: 0, fontSize: 14 }}>
@@ -214,6 +348,7 @@ export default function NamesPage() {
                   <th style={th}>Title</th>
                   <th style={th}>Name now</th>
                   <th style={th}>Name its app would give it</th>
+                  <th style={th} aria-label="Rename" />
                 </tr>
               </thead>
               <tbody>
@@ -222,6 +357,8 @@ export default function NamesPage() {
                     key={f.file_id}
                     file={f}
                     library={libs.find((l) => l.id === f.library_id)}
+                    onRename={(file) => void askRename(file)}
+                    busy={rename.isPending}
                   />
                 ))}
               </tbody>

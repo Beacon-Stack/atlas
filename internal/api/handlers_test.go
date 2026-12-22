@@ -7,6 +7,7 @@ package api
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -388,6 +389,37 @@ func TestReports_Names(t *testing.T) {
 		t.Errorf("names of another library = %v; want none", got)
 	}
 	e.want(422, "GET", "/api/v1/reports/names?limit=0", "")
+}
+
+func TestNames_RenameSaysWhatHappened(t *testing.T) {
+	e := newHandlerEnv(t)
+	e.want(404, "POST", "/api/v1/files/nope/rename", "")
+	body := e.want(422, "POST", "/api/v1/files/loose/rename", "")
+	if detail, _ := body["detail"].(string); !strings.Contains(detail, "no app would rename") {
+		t.Errorf("refusal = %v; want it to say no app would rename the file", body)
+	}
+
+	const old, renamed = "/data/movies/Heat.1995.720p/Heat.1995.720p.mkv", "/data/movies/Heat.1995.720p/Heat (1995).mkv"
+	e.exec(`INSERT INTO name_proposals (source_id, owner_file_id, title_id, path, new_path) VALUES ('prism', 'o1', 'm1', ?, ?)`, old, renamed)
+	answer := `{"dry_run":%s,"renamed":[{"file_id":"o1","old_path":"` + old + `","new_path":"` + renamed + `"}]}`
+
+	// The app would now do something else: nothing is renamed.
+	e.appCode, e.appBody = http.StatusOK, `{"dry_run":true,"renamed":[]}`
+	body = e.want(422, "POST", "/api/v1/files/heat-720/rename", "")
+	if detail, _ := body["detail"].(string); !strings.Contains(detail, "has changed") {
+		t.Errorf("refusal = %v; want it to say the list has changed", body)
+	}
+
+	// The stand-in answers every POST alike, so it confirms the dry run
+	// and is then taken to have only previewed the rename: a refusal.
+	e.exec(`INSERT INTO name_proposals (source_id, owner_file_id, title_id, path, new_path) VALUES ('prism', 'o1', 'm1', ?, ?)`, old, renamed)
+	e.appBody = fmt.Sprintf(answer, "true")
+	body = e.want(422, "POST", "/api/v1/files/heat-720/rename", "")
+	if detail, _ := body["detail"].(string); !strings.Contains(detail, "only previewed") {
+		t.Errorf("refusal = %v; want it to say the app only previewed", body)
+	}
+	e.appCode = http.StatusInternalServerError
+	e.want(502, "POST", "/api/v1/files/heat-720/rename", "")
 }
 
 func TestAPI_UnknownPathIsA404NotThePage(t *testing.T) {

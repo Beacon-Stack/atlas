@@ -199,6 +199,8 @@ func run() error {
 	// And what each would rename: a dry run of the app's own rename,
 	// which changes no file.
 	names := naming.New(database.SQL, pulseMgr, naming.NewClient(nil), logger)
+	// An app that was asked to rename has changed the disk: look again.
+	names.SetAfterRename(scanner.Wake)
 	scanner.SetAfterWalk(func(ctx context.Context) {
 		owners.Sync(ctx)
 		names.Refresh(ctx)

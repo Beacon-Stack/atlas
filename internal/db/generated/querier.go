@@ -20,6 +20,7 @@ type Querier interface {
 	DeleteFile(ctx context.Context, id string) error
 	DeleteLibrary(ctx context.Context, id string) error
 	DeleteNameProposalsBySource(ctx context.Context, sourceID string) error
+	DeleteNameProposalsByTitle(ctx context.Context, arg DeleteNameProposalsByTitleParams) error
 	DeleteOwnerRecordsBySource(ctx context.Context, sourceID string) error
 	DeleteProbeRaw(ctx context.Context, fileID string) error
 	DeleteRemovalRequest(ctx context.Context, fileID string) error
@@ -28,6 +29,7 @@ type Querier interface {
 	DeleteUnreadableFolder(ctx context.Context, arg DeleteUnreadableFolderParams) error
 	GetFile(ctx context.Context, id string) (File, error)
 	GetLibrary(ctx context.Context, id string) (Library, error)
+	GetNameProposalByPath(ctx context.Context, path string) (NameProposal, error)
 	GetProbeRaw(ctx context.Context, fileID string) (string, error)
 	GetSource(ctx context.Context, id string) (Source, error)
 	InsertDuplicateIgnore(ctx context.Context, arg InsertDuplicateIgnoreParams) error
@@ -49,6 +51,7 @@ type Querier interface {
 	// Only files the last scan found: a proposal for a file Atlas does not
 	// have is not shown.
 	ListNameProposals(ctx context.Context) ([]ListNameProposalsRow, error)
+	ListNameProposalsByTitle(ctx context.Context, arg ListNameProposalsByTitleParams) ([]NameProposal, error)
 	// Other names (hard links) of one file inside the libraries of the same
 	// app: same inode and size, both with more than one name on disk.
 	ListOtherNamesOfFile(ctx context.Context, id string) ([]string, error)
@@ -57,12 +60,19 @@ type Querier interface {
 	ListRemovalRequests(ctx context.Context) ([]RemovalRequest, error)
 	ListSources(ctx context.Context) ([]Source, error)
 	ListStreamsByFile(ctx context.Context, fileID string) ([]Stream, error)
+	// Subtitle files, to say which sit beside a video.
+	ListSubtitleFiles(ctx context.Context) ([]ListSubtitleFilesRow, error)
 	// Proposed names that some file already has.
 	ListTakenNewPaths(ctx context.Context) ([]string, error)
 	ListUnreadableFolders(ctx context.Context) ([]UnreadableFolder, error)
 	ListUnreadableFoldersByLibrary(ctx context.Context, libraryID string) ([]UnreadableFolder, error)
 	MarkFileMissing(ctx context.Context, arg MarkFileMissingParams) error
 	MarkLibraryOwnerMissing(ctx context.Context, arg MarkLibraryOwnerMissingParams) error
+	// A file its app renamed keeps its row, and with it its id and what was
+	// read from it. Nothing happens when the new path already has a row
+	// (paths are unique).
+	MoveFileRow(ctx context.Context, arg MoveFileRowParams) (int64, error)
+	MoveOwnerRecord(ctx context.Context, arg MoveOwnerRecordParams) error
 	// The rules that sort files by name changed; the file itself did not.
 	SetFileClass(ctx context.Context, arg SetFileClassParams) error
 	SetFileProbe(ctx context.Context, arg SetFileProbeParams) error

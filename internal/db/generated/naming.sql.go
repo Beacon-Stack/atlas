@@ -29,15 +29,48 @@ func (q *Queries) DeleteNameProposalsBySource(ctx context.Context, sourceID stri
 	return err
 }
 
+const deleteNameProposalsByTitle = `-- name: DeleteNameProposalsByTitle :exec
+DELETE FROM name_proposals WHERE source_id = ? AND title_id = ?
+`
+
+type DeleteNameProposalsByTitleParams struct {
+	SourceID string `json:"sourceId"`
+	TitleID  string `json:"titleId"`
+}
+
+func (q *Queries) DeleteNameProposalsByTitle(ctx context.Context, arg DeleteNameProposalsByTitleParams) error {
+	_, err := q.db.ExecContext(ctx, deleteNameProposalsByTitle, arg.SourceID, arg.TitleID)
+	return err
+}
+
+const getNameProposalByPath = `-- name: GetNameProposalByPath :one
+SELECT source_id, owner_file_id, path, new_path, extra_files, title_id FROM name_proposals WHERE path = ? LIMIT 1
+`
+
+func (q *Queries) GetNameProposalByPath(ctx context.Context, path string) (NameProposal, error) {
+	row := q.db.QueryRowContext(ctx, getNameProposalByPath, path)
+	var i NameProposal
+	err := row.Scan(
+		&i.SourceID,
+		&i.OwnerFileID,
+		&i.Path,
+		&i.NewPath,
+		&i.ExtraFiles,
+		&i.TitleID,
+	)
+	return i, err
+}
+
 const insertNameProposal = `-- name: InsertNameProposal :exec
-INSERT INTO name_proposals (source_id, owner_file_id, path, new_path, extra_files)
-VALUES (?, ?, ?, ?, ?)
+INSERT INTO name_proposals (source_id, owner_file_id, title_id, path, new_path, extra_files)
+VALUES (?, ?, ?, ?, ?, ?)
 ON CONFLICT (source_id, owner_file_id) DO NOTHING
 `
 
 type InsertNameProposalParams struct {
 	SourceID    string `json:"sourceId"`
 	OwnerFileID string `json:"ownerFileId"`
+	TitleID     string `json:"titleId"`
 	Path        string `json:"path"`
 	NewPath     string `json:"newPath"`
 	ExtraFiles  int64  `json:"extraFiles"`
@@ -47,6 +80,7 @@ func (q *Queries) InsertNameProposal(ctx context.Context, arg InsertNameProposal
 	_, err := q.db.ExecContext(ctx, insertNameProposal,
 		arg.SourceID,
 		arg.OwnerFileID,
+		arg.TitleID,
 		arg.Path,
 		arg.NewPath,
 		arg.ExtraFiles,
@@ -55,7 +89,7 @@ func (q *Queries) InsertNameProposal(ctx context.Context, arg InsertNameProposal
 }
 
 const listNameProposals = `-- name: ListNameProposals :many
-SELECT p.source_id, p.path, p.new_path, p.extra_files,
+SELECT p.source_id, p.title_id, p.path, p.new_path, p.extra_files,
        f.id AS file_id, f.library_id, f.owner_title, f.owner_year, f.season, f.episode
 FROM name_proposals p
 JOIN files f ON f.path = p.path AND f.missing_since IS NULL
@@ -64,6 +98,7 @@ ORDER BY p.path
 
 type ListNameProposalsRow struct {
 	SourceID   string `json:"sourceId"`
+	TitleID    string `json:"titleId"`
 	Path       string `json:"path"`
 	NewPath    string `json:"newPath"`
 	ExtraFiles int64  `json:"extraFiles"`
@@ -88,6 +123,7 @@ func (q *Queries) ListNameProposals(ctx context.Context) ([]ListNameProposalsRow
 		var i ListNameProposalsRow
 		if err := rows.Scan(
 			&i.SourceID,
+			&i.TitleID,
 			&i.Path,
 			&i.NewPath,
 			&i.ExtraFiles,
@@ -97,6 +133,45 @@ func (q *Queries) ListNameProposals(ctx context.Context) ([]ListNameProposalsRow
 			&i.OwnerYear,
 			&i.Season,
 			&i.Episode,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listNameProposalsByTitle = `-- name: ListNameProposalsByTitle :many
+SELECT source_id, owner_file_id, path, new_path, extra_files, title_id FROM name_proposals WHERE source_id = ? AND title_id = ? ORDER BY owner_file_id
+`
+
+type ListNameProposalsByTitleParams struct {
+	SourceID string `json:"sourceId"`
+	TitleID  string `json:"titleId"`
+}
+
+func (q *Queries) ListNameProposalsByTitle(ctx context.Context, arg ListNameProposalsByTitleParams) ([]NameProposal, error) {
+	rows, err := q.db.QueryContext(ctx, listNameProposalsByTitle, arg.SourceID, arg.TitleID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []NameProposal
+	for rows.Next() {
+		var i NameProposal
+		if err := rows.Scan(
+			&i.SourceID,
+			&i.OwnerFileID,
+			&i.Path,
+			&i.NewPath,
+			&i.ExtraFiles,
+			&i.TitleID,
 		); err != nil {
 			return nil, err
 		}
@@ -139,6 +214,39 @@ func (q *Queries) ListOwnerTitleIDs(ctx context.Context, sourceID string) ([]str
 	return items, nil
 }
 
+const listSubtitleFiles = `-- name: ListSubtitleFiles :many
+SELECT dir, name FROM files WHERE class = 'subtitle' AND missing_since IS NULL
+`
+
+type ListSubtitleFilesRow struct {
+	Dir  string `json:"dir"`
+	Name string `json:"name"`
+}
+
+// Subtitle files, to say which sit beside a video.
+func (q *Queries) ListSubtitleFiles(ctx context.Context) ([]ListSubtitleFilesRow, error) {
+	rows, err := q.db.QueryContext(ctx, listSubtitleFiles)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListSubtitleFilesRow
+	for rows.Next() {
+		var i ListSubtitleFilesRow
+		if err := rows.Scan(&i.Dir, &i.Name); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listTakenNewPaths = `-- name: ListTakenNewPaths :many
 SELECT DISTINCT p.new_path FROM name_proposals p
 JOIN files t ON t.path = p.new_path AND t.missing_since IS NULL
@@ -166,6 +274,51 @@ func (q *Queries) ListTakenNewPaths(ctx context.Context) ([]string, error) {
 		return nil, err
 	}
 	return items, nil
+}
+
+const moveFileRow = `-- name: MoveFileRow :execrows
+UPDATE OR IGNORE files SET path = ?1, rel_path = ?2, dir = ?3, name = ?4
+WHERE path = ?5
+`
+
+type MoveFileRowParams struct {
+	NewPath string `json:"newPath"`
+	RelPath string `json:"relPath"`
+	Dir     string `json:"dir"`
+	Name    string `json:"name"`
+	OldPath string `json:"oldPath"`
+}
+
+// A file its app renamed keeps its row, and with it its id and what was
+// read from it. Nothing happens when the new path already has a row
+// (paths are unique).
+func (q *Queries) MoveFileRow(ctx context.Context, arg MoveFileRowParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, moveFileRow,
+		arg.NewPath,
+		arg.RelPath,
+		arg.Dir,
+		arg.Name,
+		arg.OldPath,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
+const moveOwnerRecord = `-- name: MoveOwnerRecord :exec
+UPDATE owner_records SET path = ?1 WHERE source_id = ?2 AND path = ?3
+`
+
+type MoveOwnerRecordParams struct {
+	NewPath  string `json:"newPath"`
+	SourceID string `json:"sourceId"`
+	OldPath  string `json:"oldPath"`
+}
+
+func (q *Queries) MoveOwnerRecord(ctx context.Context, arg MoveOwnerRecordParams) error {
+	_, err := q.db.ExecContext(ctx, moveOwnerRecord, arg.NewPath, arg.SourceID, arg.OldPath)
+	return err
 }
 
 const setSourceNamesError = `-- name: SetSourceNamesError :exec
