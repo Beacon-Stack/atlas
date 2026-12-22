@@ -152,6 +152,9 @@ on the Names page) is the one request in Atlas that leads to a changed
 file, and the app makes the change, as with removal. Atlas still writes
 nothing under the media folders.
 
+- The file page has the same button (`RenameInApp`), for a file that
+  is in the list. It says "already has the name" only when the app was
+  asked without error and the whole list was read.
 - It runs only when a person asks, for one title. `Service.Rename` is
   the only caller of `Client.Rename`. Do not call it from a scan, a
   schedule or a loop over titles.
