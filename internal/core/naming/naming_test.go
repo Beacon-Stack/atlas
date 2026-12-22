@@ -726,15 +726,20 @@ func TestList_OffersTheChoicesAnAppHas(t *testing.T) {
 	if fmt.Sprint(got) != fmt.Sprint(want) {
 		t.Errorf("choices = %v; want %v", got, want)
 	}
-	for name, p := range map[string]Proposal{
-		"an app without scopes": {FileID: "o-heat-a", TitleID: "m-heat", Path: heatOld, NewPath: bothNew},
-		"only the name changes": {FileID: "o-heat-a", TitleID: "m-heat", Path: heatOld, NewPath: fileNew, Scoped: true},
-		"only the folder":       {FileID: "o-heat-a", TitleID: "m-heat", Path: heatOld, NewPath: folderNew, Scoped: true},
+	// One way only: it is still said which, and an app without scopes
+	// has nothing to choose from.
+	for name, c := range map[string]struct {
+		p    Proposal
+		want string
+	}{
+		"an app without scopes": {Proposal{FileID: "o-heat-a", TitleID: "m-heat", Path: heatOld, NewPath: bothNew}, "[]"},
+		"only the name changes": {Proposal{FileID: "o-heat-a", TitleID: "m-heat", Path: heatOld, NewPath: fileNew, Scoped: true}, "[{file " + fileNew + "}]"},
+		"only the folder":       {Proposal{FileID: "o-heat-a", TitleID: "m-heat", Path: heatOld, NewPath: folderNew, Scoped: true}, "[{folder " + folderNew + "}]"},
 	} {
-		e.asker.answers["movies"] = []Proposal{p}
+		e.asker.answers["movies"] = []Proposal{c.p}
 		e.svc.Refresh(context.Background())
-		if got := e.list("", 0).Files[0].Choices; len(got) != 0 {
-			t.Errorf("%s: choices = %v; want none, there is one way only", name, got)
+		if got := fmt.Sprint(e.list("", 0).Files[0].Choices); got != c.want {
+			t.Errorf("%s: choices = %s; want %s", name, got, c.want)
 		}
 	}
 }

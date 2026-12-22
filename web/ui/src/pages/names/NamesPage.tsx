@@ -265,7 +265,7 @@ function FileRow({
         </div>
       </td>
       <td style={{ ...td, whiteSpace: "nowrap" }}>
-        {file.title_id && file.choices.length > 0 && (
+        {file.title_id && file.choices.length > 1 && (
           <select
             aria-label={`What to rename for ${fileTitle(file)}`}
             value={scope}
