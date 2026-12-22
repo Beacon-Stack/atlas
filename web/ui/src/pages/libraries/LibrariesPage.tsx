@@ -87,9 +87,10 @@ export function contentsText(lib: Library): string {
   if (!lib.last_scan_at) {
     return lib.state === "ok" ? "Not scanned yet" : "Not scanned";
   }
-  const files = lib.file_count.toLocaleString("en-US");
+  // Only the videos are said: subtitles, images and the like are scanned
+  // but not shown anywhere.
   const videos = lib.video_count.toLocaleString("en-US");
-  return `${videos} ${lib.video_count === 1 ? "video" : "videos"} · ${files} ${lib.file_count === 1 ? "file" : "files"} · ${formatBytes(lib.total_bytes)} · scanned ${timeAgo(lib.last_scan_at)}`;
+  return `${videos} ${lib.video_count === 1 ? "video" : "videos"} · ${formatBytes(lib.total_bytes)} · scanned ${timeAgo(lib.last_scan_at)}`;
 }
 
 /** Why a library has no owner, in words; null while it has one. */

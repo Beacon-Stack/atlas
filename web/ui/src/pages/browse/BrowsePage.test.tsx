@@ -257,11 +257,11 @@ describe("BrowsePage", () => {
 
     await userEvent.selectOptions(
       screen.getByLabelText("Kind of file"),
-      "subtitle",
+      "sample",
     );
     await waitFor(() =>
       expect(
-        fileRequests(fetchMock).some((u) => u.includes("class=subtitle")),
+        fileRequests(fetchMock).some((u) => u.includes("class=sample")),
       ).toBe(true),
     );
     await userEvent.selectOptions(

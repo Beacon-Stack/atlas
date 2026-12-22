@@ -14,6 +14,7 @@ SELECT library_id, path, rel_path, class, size_bytes, inode, nlink, probe_state,
        hdr, container, audio_codec, audio_profile, atmos, owner_state
 FROM files
 WHERE missing_since IS NULL
+  AND class IN ('video', 'sample', 'extra')
   AND (?1 = '' OR library_id = ?1)
 `
 
@@ -36,8 +37,9 @@ type ListFilesForSpaceReportRow struct {
 	OwnerState   string `json:"ownerState"`
 }
 
-// What the space report adds up: every file the last scan found, in one
-// library or (with an empty id) in all.
+// What the space report adds up: every video file the last scan found
+// (samples and extras included), in one library or (with an empty id)
+// in all. Subtitles, images and the like are not counted.
 func (q *Queries) ListFilesForSpaceReport(ctx context.Context, libraryID interface{}) ([]ListFilesForSpaceReportRow, error) {
 	rows, err := q.db.QueryContext(ctx, listFilesForSpaceReport, libraryID)
 	if err != nil {

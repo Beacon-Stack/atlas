@@ -300,6 +300,16 @@ HDR10: its marker is in the frames, which are not read.
 directions come only from its fixed lists; values are always parameters
 (`TestList_RejectsBadInput`).
 
+## Only video files are shown
+
+Atlas scans every file but shows only video files (class `video`,
+`sample`, `extra`): the file list never returns another class
+(`browse.List`, `TestList_FiltersAndTotals`), the space report does not
+count one (`ListFilesForSpaceReport`), and the Libraries page says only
+videos. Subtitle, image, metadata and other rows stay in `files`
+because renames and removals need them (`left_behind`, `also_paths`).
+Do not stop scanning them to hide them.
+
 ## The space report counts a file once
 
 `internal/core/reports` reads every file row and adds them up in Go (one
