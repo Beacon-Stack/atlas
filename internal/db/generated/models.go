@@ -98,6 +98,7 @@ type NameProposal struct {
 	NewPath     string `json:"newPath"`
 	ExtraFiles  int64  `json:"extraFiles"`
 	TitleID     string `json:"titleId"`
+	Scoped      int64  `json:"scoped"`
 }
 
 type OwnerRecord struct {

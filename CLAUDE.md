@@ -171,6 +171,18 @@ nothing under the media folders.
   nothing read again), so the next scan does not see a large series as
   a mass disappearance. Only a move inside one library, to a path with
   no row, is recorded (`TestRename_RecordsOnlyMovesItCanPlace`).
+- Prism can rename the file's name, the movie's folder, or both
+  (`scope`). The list asks it for both; an app counts as having scopes
+  only when its answer names the scope (`Proposal.Scoped`), so a Prism
+  from before scopes, and Pilot, get no choice. The three choices on a
+  row are worked out from the one listed path (`choices`, `scoped`).
+- A choice is checked against a fresh dry run for that same scope, and
+  the answer must name the scope: an app that ignores it would rename
+  something else than was chosen (`TestRename_ScopeRefusals`).
+- A folder the app renamed as a whole takes every row below it along,
+  subtitles and artwork included (`moveFolderRowsSQL`,
+  `TestRename_ByScope`). After a rename of only the file or only the
+  folder, the app is asked what is left and the title stays listed.
 
 When actions do ship, a file Pilot or Prism tracks is changed only by
 asking that app; Atlas acts directly only on files no app tracks, and

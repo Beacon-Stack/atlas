@@ -393,8 +393,8 @@ func TestReports_Names(t *testing.T) {
 
 func TestNames_RenameSaysWhatHappened(t *testing.T) {
 	e := newHandlerEnv(t)
-	e.want(404, "POST", "/api/v1/files/nope/rename", "")
-	body := e.want(422, "POST", "/api/v1/files/loose/rename", "")
+	e.want(404, "POST", "/api/v1/files/nope/rename", `{}`)
+	body := e.want(422, "POST", "/api/v1/files/loose/rename", `{}`)
 	if detail, _ := body["detail"].(string); !strings.Contains(detail, "no app would rename") {
 		t.Errorf("refusal = %v; want it to say no app would rename the file", body)
 	}
@@ -405,7 +405,7 @@ func TestNames_RenameSaysWhatHappened(t *testing.T) {
 
 	// The app would now do something else: nothing is renamed.
 	e.appCode, e.appBody = http.StatusOK, `{"dry_run":true,"renamed":[]}`
-	body = e.want(422, "POST", "/api/v1/files/heat-720/rename", "")
+	body = e.want(422, "POST", "/api/v1/files/heat-720/rename", `{}`)
 	if detail, _ := body["detail"].(string); !strings.Contains(detail, "has changed") {
 		t.Errorf("refusal = %v; want it to say the list has changed", body)
 	}
@@ -414,12 +414,12 @@ func TestNames_RenameSaysWhatHappened(t *testing.T) {
 	// and is then taken to have only previewed the rename: a refusal.
 	e.exec(`INSERT INTO name_proposals (source_id, owner_file_id, title_id, path, new_path) VALUES ('prism', 'o1', 'm1', ?, ?)`, old, renamed)
 	e.appBody = fmt.Sprintf(answer, "true")
-	body = e.want(422, "POST", "/api/v1/files/heat-720/rename", "")
+	body = e.want(422, "POST", "/api/v1/files/heat-720/rename", `{}`)
 	if detail, _ := body["detail"].(string); !strings.Contains(detail, "only previewed") {
 		t.Errorf("refusal = %v; want it to say the app only previewed", body)
 	}
 	e.appCode = http.StatusInternalServerError
-	e.want(502, "POST", "/api/v1/files/heat-720/rename", "")
+	e.want(502, "POST", "/api/v1/files/heat-720/rename", `{}`)
 }
 
 func TestAPI_UnknownPathIsA404NotThePage(t *testing.T) {

@@ -56,10 +56,10 @@ func TestClient_EveryRequestIsADryRun(t *testing.T) {
 	a.answers["/api/v1/series/s1/rename"] = nothing
 	c := NewClient(nil)
 	ctx := context.Background()
-	if _, err := c.Proposals(ctx, "movies", a.srv.URL+"/", "key", []string{"m1", "m 2", "gone"}); err != nil {
+	if _, err := c.Proposals(ctx, "movies", a.srv.URL+"/", "key", []string{"m1", "m 2", "gone"}, ""); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := c.Proposals(ctx, "tv", a.srv.URL, "key", []string{"s1"}); err != nil {
+	if _, err := c.Proposals(ctx, "tv", a.srv.URL, "key", []string{"s1"}, ""); err != nil {
 		t.Fatal(err)
 	}
 	if len(a.requests) != 4 {
@@ -76,7 +76,7 @@ func TestClient_EveryRequestIsADryRun(t *testing.T) {
 			t.Errorf("%s: no API key sent", r.URL.Path)
 		}
 	}
-	if _, err := c.Proposals(ctx, "music", a.srv.URL, "key", []string{"x"}); err == nil {
+	if _, err := c.Proposals(ctx, "music", a.srv.URL, "key", []string{"x"}, ""); err == nil {
 		t.Error("an unknown kind was asked; want an error")
 	}
 }
@@ -88,7 +88,7 @@ func TestClient_AnswerThatIsNotADryRunStopsTheRound(t *testing.T) {
 		a := newApp(t)
 		a.answers["/api/v1/movies/m1/rename"] = body
 		a.answers["/api/v1/movies/m2/rename"] = nothing
-		_, err := NewClient(nil).Proposals(context.Background(), "movies", a.srv.URL, "key", []string{"m1", "m2"})
+		_, err := NewClient(nil).Proposals(context.Background(), "movies", a.srv.URL, "key", []string{"m1", "m2"}, "")
 		if !errors.Is(err, ErrNotDryRun) {
 			t.Errorf("%s: err = %v; want ErrNotDryRun", body, err)
 		}
@@ -115,7 +115,7 @@ func TestClient_AnyFailureFailsTheWholeList(t *testing.T) {
 		a.answers["/api/v1/movies/m1/rename"] = one
 		a.answers["/api/v1/movies/m2/rename"] = second.body
 		a.codes["/api/v1/movies/m2/rename"] = second.code
-		got, err := NewClient(nil).Proposals(context.Background(), "movies", a.srv.URL, "key", []string{"m1", "m2"})
+		got, err := NewClient(nil).Proposals(context.Background(), "movies", a.srv.URL, "key", []string{"m1", "m2"}, "")
 		if err == nil || got != nil {
 			t.Errorf("%s: got %v, err %v; want no list and an error", name, got, err)
 		}
@@ -128,7 +128,7 @@ func TestClient_ReadsTheProposals(t *testing.T) {
 		{"file_id":"f1","old_path":"/data/tv/Show/ep1.mkv","new_path":"/data/tv/Show (2020)/Season 01/Show - S01E01 - Pilot WEBDL-1080p.mkv",
 		 "extra_files":[{"old_path":"/data/tv/Show/ep1.en.srt","new_path":"x"},{"old_path":"/data/tv/Show/ep1.de.srt","new_path":"y"}]},
 		{"file_id":"f2","old_path":"/data/tv/Show/same.mkv","new_path":"/data/tv/Show/same.mkv"}]}`
-	got, err := NewClient(nil).Proposals(context.Background(), "tv", a.srv.URL, "key", []string{"s1", "deleted-since"})
+	got, err := NewClient(nil).Proposals(context.Background(), "tv", a.srv.URL, "key", []string{"s1", "deleted-since"}, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -146,7 +146,7 @@ func TestClient_RenameAsksForARealRenameOfOneTitle(t *testing.T) {
 	a.answers["/api/v1/series/s1/rename"] = `{"dry_run":false,"renamed":[
 		{"file_id":"f1","old_path":"/data/tv/Show/ep1.mkv","new_path":"/data/tv/Show/Show - S01E01.mkv",
 		 "extra_files":[{"old_path":"/data/tv/Show/ep1.en.srt","new_path":"/data/tv/Show/Show - S01E01.en.srt"}]}]}`
-	got, err := NewClient(nil).Rename(context.Background(), "tv", a.srv.URL, "key", "s1")
+	got, err := renameOnly(NewClient(nil), "tv", a.srv.URL, "s1")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -181,13 +181,66 @@ func TestClient_RenameSaysWhenTheAppRefused(t *testing.T) {
 			a.answers["/api/v1/movies/m1/rename"] = c.body
 			a.codes["/api/v1/movies/m1/rename"] = c.code
 		}
-		got, err := NewClient(nil).Rename(context.Background(), "movies", a.srv.URL, "key", "m1")
+		got, err := renameOnly(NewClient(nil), "movies", a.srv.URL, "m1")
 		var refused *AppRefusedError
 		if err == nil || got != nil {
 			t.Errorf("%s: got %v, err %v; want an error and no moves", name, got, err)
 		} else if errors.As(err, &refused) != (c.refused != "") || !strings.Contains(err.Error(), c.refused) {
 			t.Errorf("%s: err = %v; want refusal %q", name, err, c.refused)
 		}
+	}
+}
+
+// renameOnly asks for a rename without a scope and returns the files.
+func renameOnly(c *Client, kind, baseURL, titleID string) ([]Move, error) {
+	files, _, err := c.Rename(context.Background(), kind, baseURL, "key", titleID, "")
+	return files, err
+}
+
+// Prism can rename the file, the folder or both. The list asks it for
+// both; Pilot has one way and is asked plainly. Only an app that says
+// which scope it answered for is taken to have scopes.
+func TestClient_ScopeIsAskedOfAnAppThatHasScopes(t *testing.T) {
+	a := newApp(t)
+	const renamed = `"renamed":[{"file_id":"f1","old_path":"/data/m/Old/a.mkv","new_path":"/data/m/New/b.mkv"}]`
+	a.answers["/api/v1/movies/new/rename"] = `{"dry_run":true,"scope":"both",` + renamed + `}`
+	a.answers["/api/v1/movies/old/rename"] = `{"dry_run":true,` + renamed + `}`
+	a.answers["/api/v1/series/s1/rename"] = `{"dry_run":true,` + renamed + `}`
+	c := NewClient(nil)
+	ctx := context.Background()
+	got, err := c.Proposals(ctx, "movies", a.srv.URL, "key", []string{"new", "old"}, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 2 || !got[0].Scoped || got[1].Scoped {
+		t.Errorf("proposals = %+v; want only the app that said its scope to have scopes", got)
+	}
+	if _, err := c.Proposals(ctx, "tv", a.srv.URL, "key", []string{"s1"}, ""); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.Proposals(ctx, "movies", a.srv.URL, "key", []string{"new"}, ScopeFile); err != nil {
+		t.Fatal(err)
+	}
+	var queries []string
+	for _, r := range a.requests {
+		queries = append(queries, r.URL.RawQuery)
+	}
+	want := "[dry_run=true&scope=both dry_run=true&scope=both dry_run=true dry_run=true&scope=file]"
+	if fmt.Sprint(queries) != want {
+		t.Errorf("queries = %v; want %s", queries, want)
+	}
+
+	// A real rename carries the scope and reports folders moved whole.
+	a.answers["/api/v1/movies/new/rename"] = `{"dry_run":false,"scope":"folder",` + renamed + `,"folders":[{"old_path":"/data/m/Old","new_path":"/data/m/New"}]}`
+	files, folders, err := c.Rename(ctx, "movies", a.srv.URL, "key", "new", ScopeFolder)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(files) != 1 || len(folders) != 1 || folders[0] != (Move{Path: "/data/m/Old", NewPath: "/data/m/New"}) {
+		t.Errorf("files %v, folders %v; want one of each", files, folders)
+	}
+	if q := a.requests[len(a.requests)-1].URL.RawQuery; q != "dry_run=false&scope=folder" {
+		t.Errorf("rename query = %q; want dry_run=false&scope=folder", q)
 	}
 }
 
@@ -204,25 +257,37 @@ type fakeAsker struct {
 	errs    map[string]error
 	asked   map[string][]string
 
-	// What Rename answers, the titles it was called for, and what
-	// Proposals answers once it has been called.
+	// What Rename answers, the titles it was called for (with the
+	// scope, when one was asked), and what Proposals answers once it
+	// has been called.
 	moves       []Move
+	folders     []Move
 	renameErr   error
 	renamed     []string
 	afterRename []Proposal
+	// byScope, when set for a scope, is what Proposals answers when
+	// asked with that scope.
+	byScope map[string][]Proposal
 }
 
-func (f *fakeAsker) Rename(_ context.Context, kind, _, _, titleID string) ([]Move, error) {
+func (f *fakeAsker) Rename(_ context.Context, kind, _, _, titleID, scope string) ([]Move, []Move, error) {
+	if scope != "" {
+		titleID += ":" + scope
+	}
 	f.renamed = append(f.renamed, titleID)
 	f.answers[kind] = f.afterRename
-	return f.moves, f.renameErr
+	f.byScope = nil
+	return f.moves, f.folders, f.renameErr
 }
 
-func (f *fakeAsker) Proposals(_ context.Context, kind, _, _ string, titleIDs []string) ([]Proposal, error) {
+func (f *fakeAsker) Proposals(_ context.Context, kind, _, _ string, titleIDs []string, scope string) ([]Proposal, error) {
 	if f.asked == nil {
 		f.asked = map[string][]string{}
 	}
 	f.asked[kind] = titleIDs
+	if got, ok := f.byScope[scope]; ok && scope != "" {
+		return got, f.errs[kind]
+	}
 	return f.answers[kind], f.errs[kind]
 }
 
@@ -460,7 +525,7 @@ func TestRename_TheAppRenamesAndAtlasRecordsTheNewNames(t *testing.T) {
 	e.svc.SetAfterRename(func() { woken++ })
 	e.asker.moves = []Move{{Path: heatOld, NewPath: heatNew}}
 
-	got, err := e.svc.Rename(context.Background(), "heat-a")
+	got, err := e.svc.Rename(context.Background(), "heat-a", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -502,7 +567,7 @@ func TestRename_NothingIsRenamedWhenTheListIsNoLongerTrue(t *testing.T) {
 		e := newEnv(t)
 		e.listed()
 		e.asker.answers["movies"] = now
-		_, err := e.svc.Rename(context.Background(), "heat-a")
+		_, err := e.svc.Rename(context.Background(), "heat-a", "")
 		if !strings.Contains(refusal(err), "has changed") {
 			t.Errorf("%s: err = %v; want a refusal saying the list has changed", name, err)
 		}
@@ -522,7 +587,7 @@ func TestRename_RefusedWithoutAskingForARename(t *testing.T) {
 	e.exec(`INSERT INTO name_proposals (source_id, owner_file_id, title_id, path, new_path) VALUES ('prism', 'o-gone', 'm-gone', '/data/movies/Gone/gone.mkv', '/data/movies/Gone/Gone.mkv')`)
 	ctx := context.Background()
 
-	if _, err := e.svc.Rename(ctx, "nope"); !errors.Is(err, ErrFileNotFound) {
+	if _, err := e.svc.Rename(ctx, "nope", ""); !errors.Is(err, ErrFileNotFound) {
 		t.Errorf("unknown file: err = %v; want ErrFileNotFound", err)
 	}
 	for id, want := range map[string]string{
@@ -531,22 +596,22 @@ func TestRename_RefusedWithoutAskingForARename(t *testing.T) {
 		"gone":  "did not find",           // not on disk at the last scan
 		"ronin": "made again by the next", // listed before titles were recorded
 	} {
-		if _, err := e.svc.Rename(ctx, id); !strings.Contains(refusal(err), want) {
+		if _, err := e.svc.Rename(ctx, id, ""); !strings.Contains(refusal(err), want) {
 			t.Errorf("%s: err = %v; want a refusal with %q", id, err, want)
 		}
 	}
 
 	var unreachable *UnreachableError
 	e.asker.errs["movies"] = errors.New("connection refused")
-	if _, err := e.svc.Rename(ctx, "heat-a"); !errors.As(err, &unreachable) {
+	if _, err := e.svc.Rename(ctx, "heat-a", ""); !errors.As(err, &unreachable) {
 		t.Errorf("app not answering the check: err = %v; want UnreachableError", err)
 	}
 	e.disc.err = pulse.ErrNotConnected
-	if _, err := e.svc.Rename(ctx, "heat-a"); !errors.As(err, &unreachable) {
+	if _, err := e.svc.Rename(ctx, "heat-a", ""); !errors.As(err, &unreachable) {
 		t.Errorf("Pulse down: err = %v; want UnreachableError", err)
 	}
 	e.disc.err, e.disc.peers = nil, e.disc.peers[1:]
-	if _, err := e.svc.Rename(ctx, "heat-a"); !errors.As(err, &unreachable) {
+	if _, err := e.svc.Rename(ctx, "heat-a", ""); !errors.As(err, &unreachable) {
 		t.Errorf("Prism gone from Pulse: err = %v; want UnreachableError", err)
 	}
 	if len(e.asker.renamed) != 0 {
@@ -564,7 +629,7 @@ func TestRename_AppThatStopsPartWay(t *testing.T) {
 	e.asker.renameErr = &AppRefusedError{Detail: "target exists: " + heatNew}
 	e.asker.afterRename = []Proposal{{FileID: "o-heat-a", TitleID: "m-heat", Path: heatOld, NewPath: heatNew}}
 
-	_, err := e.svc.Rename(context.Background(), "heat-a")
+	_, err := e.svc.Rename(context.Background(), "heat-a", "")
 	if got := refusal(err); !strings.Contains(got, "target exists") || !strings.Contains(got, "prism") {
 		t.Errorf("err = %v; want a refusal with the app's name and reason", err)
 	}
@@ -578,7 +643,7 @@ func TestRename_AppThatStopsPartWay(t *testing.T) {
 	// An answer that cannot be read: it is not known what happened.
 	e.asker.renameErr = errors.New("unreadable answer")
 	var unreachable *UnreachableError
-	if _, err := e.svc.Rename(context.Background(), "heat-a"); !errors.As(err, &unreachable) || woken != 2 {
+	if _, err := e.svc.Rename(context.Background(), "heat-a", ""); !errors.As(err, &unreachable) || woken != 2 {
 		t.Errorf("err = %v, scans %d; want UnreachableError and a second scan", err, woken)
 	}
 }
@@ -597,7 +662,7 @@ func TestRename_RecordsOnlyMovesItCanPlace(t *testing.T) {
 		e.asker.answers["movies"] = []Proposal{{FileID: "o-heat-a", TitleID: "m-heat", Path: heatOld, NewPath: heatNew}}
 		e.svc.Refresh(context.Background())
 		e.asker.moves = []Move{{Path: heatOld, NewPath: to}}
-		if _, err := e.svc.Rename(context.Background(), "heat-a"); err != nil {
+		if _, err := e.svc.Rename(context.Background(), "heat-a", ""); err != nil {
 			t.Fatalf("%s: %v", name, err)
 		}
 		if p := e.pathOf("files", "id = 'heat-a'"); p != heatOld {
@@ -631,5 +696,146 @@ func TestList_CountsSubtitleFilesTheAppDidNotMention(t *testing.T) {
 	e.svc.Refresh(context.Background())
 	if f := e.list("", 0).Files[0]; f.LeftBehind != 0 {
 		t.Errorf("left behind = %d; want 0 when the app moves the subtitles itself", f.LeftBehind)
+	}
+}
+
+const (
+	bothNew   = "/data/movies/Heat (1995)x/Heat (1995).mkv"
+	folderNew = "/data/movies/Heat (1995)x/heat.mkv"
+	fileNew   = "/data/movies/Heat.1995.720p/Heat (1995).mkv"
+)
+
+// listedScoped puts heat-a in the list as a Prism with scopes answers:
+// a new name in a new folder.
+func (e *env) listedScoped() {
+	e.t.Helper()
+	e.asker.answers["movies"] = []Proposal{{FileID: "o-heat-a", TitleID: "m-heat", Path: heatOld, NewPath: bothNew, Scoped: true}}
+	e.svc.Refresh(context.Background())
+	e.asker.byScope = map[string][]Proposal{
+		ScopeBoth:   {{FileID: "o-heat-a", TitleID: "m-heat", Path: heatOld, NewPath: bothNew, Scoped: true}},
+		ScopeFolder: {{FileID: "o-heat-a", TitleID: "m-heat", Path: heatOld, NewPath: folderNew, Scoped: true}},
+		ScopeFile:   {{FileID: "o-heat-a", TitleID: "m-heat", Path: heatOld, NewPath: fileNew, Scoped: true}},
+	}
+}
+
+func TestList_OffersTheChoicesAnAppHas(t *testing.T) {
+	e := newEnv(t)
+	e.listedScoped()
+	got := e.list("", 0).Files[0].Choices
+	want := []Choice{{ScopeBoth, bothNew}, {ScopeFolder, folderNew}, {ScopeFile, fileNew}}
+	if fmt.Sprint(got) != fmt.Sprint(want) {
+		t.Errorf("choices = %v; want %v", got, want)
+	}
+	for name, p := range map[string]Proposal{
+		"an app without scopes": {FileID: "o-heat-a", TitleID: "m-heat", Path: heatOld, NewPath: bothNew},
+		"only the name changes": {FileID: "o-heat-a", TitleID: "m-heat", Path: heatOld, NewPath: fileNew, Scoped: true},
+		"only the folder":       {FileID: "o-heat-a", TitleID: "m-heat", Path: heatOld, NewPath: folderNew, Scoped: true},
+	} {
+		e.asker.answers["movies"] = []Proposal{p}
+		e.svc.Refresh(context.Background())
+		if got := e.list("", 0).Files[0].Choices; len(got) != 0 {
+			t.Errorf("%s: choices = %v; want none, there is one way only", name, got)
+		}
+	}
+}
+
+// Each choice is checked against the app for that same scope, asked
+// for with that scope, and what is left stays in the list.
+func TestRename_ByScope(t *testing.T) {
+	for _, c := range []struct {
+		scope, asked, to string
+		folders          []Move
+		left             []Proposal
+	}{
+		{ScopeFile, "m-heat:file", fileNew, nil,
+			[]Proposal{{FileID: "o-heat-a", TitleID: "m-heat", Path: fileNew, NewPath: bothNew, Scoped: true}}},
+		{ScopeFolder, "m-heat:folder", folderNew, []Move{{Path: "/data/movies/Heat.1995.720p", NewPath: "/data/movies/Heat (1995)x"}},
+			[]Proposal{{FileID: "o-heat-a", TitleID: "m-heat", Path: folderNew, NewPath: bothNew, Scoped: true}}},
+		{ScopeBoth, "m-heat:both", bothNew, []Move{{Path: "/data/movies/Heat.1995.720p", NewPath: "/data/movies/Heat (1995)x"}}, nil},
+		{"", "m-heat:both", bothNew, []Move{{Path: "/data/movies/Heat.1995.720p", NewPath: "/data/movies/Heat (1995)x"}}, nil},
+	} {
+		e := newEnv(t)
+		// A subtitle beside the video: it follows a folder, never a file.
+		e.exec(`INSERT INTO files (id, library_id, path, rel_path, dir, name, ext, class, size_bytes, mtime_ns, first_seen_at, last_seen_at)
+		        VALUES ('sub', 'lib-prism', '/data/movies/Heat.1995.720p/heat.en.srt', 'Heat.1995.720p/heat.en.srt', '/data/movies/Heat.1995.720p', 'heat.en.srt', '.srt', 'subtitle', 1, 1, ?, ?)`, at, at)
+		e.exec(`UPDATE files SET rel_path = 'Heat.1995.720p/heat.mkv', dir = '/data/movies/Heat.1995.720p' WHERE id = 'heat-a'`)
+		e.listedScoped()
+		e.asker.moves = []Move{{Path: heatOld, NewPath: c.to}}
+		e.asker.folders = c.folders
+		e.asker.afterRename = c.left
+
+		got, err := e.svc.Rename(context.Background(), "heat-a", c.scope)
+		if err != nil {
+			t.Fatalf("%q: %v", c.scope, err)
+		}
+		if fmt.Sprint(e.asker.renamed) != "["+c.asked+"]" || len(got.Folders) != len(c.folders) {
+			t.Errorf("%q: asked for %v, folders %v; want %s", c.scope, e.asker.renamed, got.Folders, c.asked)
+		}
+		var rel, dir string
+		if err := e.db.QueryRow(`SELECT rel_path, dir FROM files WHERE id = 'heat-a' AND path = ?`, c.to).Scan(&rel, &dir); err != nil {
+			t.Fatalf("%q: heat-a is not at %s: %v", c.scope, c.to, err)
+		}
+		if "/data/movies/"+rel != c.to || dir != c.to[:strings.LastIndex(c.to, "/")] {
+			t.Errorf("%q: rel %q, dir %q; want them to follow %s", c.scope, rel, dir, c.to)
+		}
+		if p := e.pathOf("owner_records", "owner_file_id = 'o-heat-a'"); p != c.to {
+			t.Errorf("%q: Prism's record has %q; want %s", c.scope, p, c.to)
+		}
+		wantSub := "/data/movies/Heat.1995.720p/heat.en.srt"
+		if len(c.folders) > 0 {
+			wantSub = "/data/movies/Heat (1995)x/heat.en.srt"
+		}
+		var subRel, subDir string
+		if err := e.db.QueryRow(`SELECT rel_path, dir FROM files WHERE id = 'sub'`).Scan(&subRel, &subDir); err != nil {
+			t.Fatal(err)
+		}
+		if "/data/movies/"+subRel != wantSub || subDir != wantSub[:strings.LastIndex(wantSub, "/")] {
+			t.Errorf("%q: the subtitle has rel %q, dir %q; want them to follow %s", c.scope, subRel, subDir, wantSub)
+		}
+		if p := e.pathOf("files", "id = 'sub'"); p != wantSub {
+			t.Errorf("%q: the subtitle is at %q; want %s", c.scope, p, wantSub)
+		}
+		if rep := e.list("", 0); rep.Total != len(c.left) {
+			t.Errorf("%q: %d files left in the list; want %d", c.scope, rep.Total, len(c.left))
+		}
+	}
+}
+
+func TestRename_ScopeRefusals(t *testing.T) {
+	ctx := context.Background()
+	// An app with one way of renaming has no choice to offer.
+	e := newEnv(t)
+	e.listed()
+	if _, err := e.svc.Rename(ctx, "heat-a", ScopeFolder); !strings.Contains(refusal(err), "one way only") {
+		t.Errorf("unscoped app: err = %v; want a refusal", err)
+	}
+	if _, err := e.svc.Rename(ctx, "heat-a", "everything"); !strings.Contains(refusal(err), "unknown choice") {
+		t.Errorf("unknown scope: err = %v; want a refusal", err)
+	}
+
+	// An app that ignores the scope would rename something else than
+	// was chosen, even when the paths happen to agree.
+	e = newEnv(t)
+	e.listedScoped()
+	e.asker.byScope[ScopeFile] = []Proposal{{FileID: "o-heat-a", TitleID: "m-heat", Path: heatOld, NewPath: fileNew}}
+	if _, err := e.svc.Rename(ctx, "heat-a", ScopeFile); !strings.Contains(refusal(err), "has changed") {
+		t.Errorf("app ignoring the scope: err = %v; want a refusal", err)
+	}
+	// It answers for the scope, but with another name than was shown.
+	e.listedScoped()
+	e.asker.byScope[ScopeFolder] = []Proposal{{FileID: "o-heat-a", TitleID: "m-heat", Path: heatOld, NewPath: "/data/movies/Heat/heat.mkv", Scoped: true}}
+	if _, err := e.svc.Rename(ctx, "heat-a", ScopeFolder); !strings.Contains(refusal(err), "has changed") {
+		t.Errorf("another folder than shown: err = %v; want a refusal", err)
+	}
+
+	// Only the name differs: asking for the folder has nothing to do.
+	e.asker.byScope = nil
+	e.asker.answers["movies"] = []Proposal{{FileID: "o-heat-a", TitleID: "m-heat", Path: heatOld, NewPath: fileNew, Scoped: true}}
+	e.svc.Refresh(ctx)
+	if _, err := e.svc.Rename(ctx, "heat-a", ScopeFolder); !strings.Contains(refusal(err), "nothing to rename") {
+		t.Errorf("folder scope with only a name change: err = %v; want a refusal", err)
+	}
+	if len(e.asker.renamed) != 0 {
+		t.Errorf("the app was asked to rename %v; want never", e.asker.renamed)
 	}
 }

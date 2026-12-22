@@ -1,6 +1,15 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { apiFetch } from "./client";
 
+/** What a rename may change: the file's name, its folder, or both. */
+export type RenameScope = "both" | "folder" | "file";
+
+/** One way a file can be renamed, and where it would then be. */
+export interface NameChoice {
+  scope: RenameScope;
+  new_path: string;
+}
+
 /** A file its app would rename. Mirrors nameFileBody in internal/api/v1/names.go. */
 export interface NameFile {
   file_id: string;
@@ -19,6 +28,11 @@ export interface NameFile {
   extra_files: number;
   /** Subtitle files beside the video, named after it, that the app did not say it would move. */
   left_behind: number;
+  /**
+   * The ways the file can be renamed when its app can change the name
+   * and the folder apart, widest first. Empty when there is one way only.
+   */
+  choices: NameChoice[];
   /** The file would move to another folder, not only get another name. */
   folder_changes: boolean;
   /** The new name is in use or wanted twice; the app would refuse. */
@@ -63,6 +77,8 @@ export interface RenameResult {
   app: string;
   /** Every file the app moved, subtitle files included. */
   files: { path: string; new_path: string }[];
+  /** Folders the app renamed as a whole; everything inside moved with it. */
+  folders: { path: string; new_path: string }[];
 }
 
 /**
@@ -73,8 +89,11 @@ export interface RenameResult {
 export function useRename() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: (fileId: string) =>
-      apiFetch<RenameResult>(`/files/${fileId}/rename`, { method: "POST" }),
+    mutationFn: ({ fileId, scope }: { fileId: string; scope?: RenameScope }) =>
+      apiFetch<RenameResult>(`/files/${fileId}/rename`, {
+        method: "POST",
+        body: JSON.stringify(scope ? { scope } : {}),
+      }),
     onSettled: () => {
       void qc.invalidateQueries({ queryKey: ["reports", "names"] });
       void qc.invalidateQueries({ queryKey: ["files"] });

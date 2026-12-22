@@ -44,7 +44,7 @@ func (q *Queries) DeleteNameProposalsByTitle(ctx context.Context, arg DeleteName
 }
 
 const getNameProposalByPath = `-- name: GetNameProposalByPath :one
-SELECT source_id, owner_file_id, path, new_path, extra_files, title_id FROM name_proposals WHERE path = ? LIMIT 1
+SELECT source_id, owner_file_id, path, new_path, extra_files, title_id, scoped FROM name_proposals WHERE path = ? LIMIT 1
 `
 
 func (q *Queries) GetNameProposalByPath(ctx context.Context, path string) (NameProposal, error) {
@@ -57,13 +57,14 @@ func (q *Queries) GetNameProposalByPath(ctx context.Context, path string) (NameP
 		&i.NewPath,
 		&i.ExtraFiles,
 		&i.TitleID,
+		&i.Scoped,
 	)
 	return i, err
 }
 
 const insertNameProposal = `-- name: InsertNameProposal :exec
-INSERT INTO name_proposals (source_id, owner_file_id, title_id, path, new_path, extra_files)
-VALUES (?, ?, ?, ?, ?, ?)
+INSERT INTO name_proposals (source_id, owner_file_id, title_id, path, new_path, extra_files, scoped)
+VALUES (?, ?, ?, ?, ?, ?, ?)
 ON CONFLICT (source_id, owner_file_id) DO NOTHING
 `
 
@@ -74,6 +75,7 @@ type InsertNameProposalParams struct {
 	Path        string `json:"path"`
 	NewPath     string `json:"newPath"`
 	ExtraFiles  int64  `json:"extraFiles"`
+	Scoped      int64  `json:"scoped"`
 }
 
 func (q *Queries) InsertNameProposal(ctx context.Context, arg InsertNameProposalParams) error {
@@ -84,12 +86,13 @@ func (q *Queries) InsertNameProposal(ctx context.Context, arg InsertNameProposal
 		arg.Path,
 		arg.NewPath,
 		arg.ExtraFiles,
+		arg.Scoped,
 	)
 	return err
 }
 
 const listNameProposals = `-- name: ListNameProposals :many
-SELECT p.source_id, p.title_id, p.path, p.new_path, p.extra_files,
+SELECT p.source_id, p.title_id, p.path, p.new_path, p.extra_files, p.scoped,
        f.id AS file_id, f.library_id, f.owner_title, f.owner_year, f.season, f.episode
 FROM name_proposals p
 JOIN files f ON f.path = p.path AND f.missing_since IS NULL
@@ -102,6 +105,7 @@ type ListNameProposalsRow struct {
 	Path       string `json:"path"`
 	NewPath    string `json:"newPath"`
 	ExtraFiles int64  `json:"extraFiles"`
+	Scoped     int64  `json:"scoped"`
 	FileID     string `json:"fileId"`
 	LibraryID  string `json:"libraryId"`
 	OwnerTitle string `json:"ownerTitle"`
@@ -127,6 +131,7 @@ func (q *Queries) ListNameProposals(ctx context.Context) ([]ListNameProposalsRow
 			&i.Path,
 			&i.NewPath,
 			&i.ExtraFiles,
+			&i.Scoped,
 			&i.FileID,
 			&i.LibraryID,
 			&i.OwnerTitle,
@@ -148,7 +153,7 @@ func (q *Queries) ListNameProposals(ctx context.Context) ([]ListNameProposalsRow
 }
 
 const listNameProposalsByTitle = `-- name: ListNameProposalsByTitle :many
-SELECT source_id, owner_file_id, path, new_path, extra_files, title_id FROM name_proposals WHERE source_id = ? AND title_id = ? ORDER BY owner_file_id
+SELECT source_id, owner_file_id, path, new_path, extra_files, title_id, scoped FROM name_proposals WHERE source_id = ? AND title_id = ? ORDER BY owner_file_id
 `
 
 type ListNameProposalsByTitleParams struct {
@@ -172,6 +177,7 @@ func (q *Queries) ListNameProposalsByTitle(ctx context.Context, arg ListNameProp
 			&i.NewPath,
 			&i.ExtraFiles,
 			&i.TitleID,
+			&i.Scoped,
 		); err != nil {
 			return nil, err
 		}
