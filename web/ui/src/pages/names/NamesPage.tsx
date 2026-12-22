@@ -1,12 +1,15 @@
 import { useState, type CSSProperties } from "react";
 import { Link } from "react-router-dom";
 import PageHeader from "@beacon-shared/PageHeader";
-import { useConfirm } from "@beacon-shared/ConfirmDialog";
+import {
+  useRenameDialog,
+  type RenameQuestion,
+} from "@/components/RenameDialog";
 import { APIError } from "@/api/client";
 import TableScroll from "@beacon-shared/TableScroll";
 import { card } from "@/lib/styles";
 import { timeAgo } from "@/lib/utils";
-import { nameChange } from "@/lib/names";
+import { nameChange, renameChanges } from "@/lib/names";
 import { useRowLink } from "@/lib/rowLink";
 import StatusPill from "@/components/StatusPill";
 import { useLibraries, type Library } from "@/api/libraries";
@@ -121,14 +124,16 @@ export const scopeLabel: Record<RenameScope, string> = {
 /**
  * What a person agrees to before an app renames. The apps rename by
  * title, so it names every file of the title that is in the list. scope
- * is the choice made on the row, for an app that offers one.
+ * is the choice made on the row, for an app that offers one. Folders in
+ * the answer are relative to libraryRoot.
  */
 export function renameQuestion(
   file: NameFile,
   all: NameFile[],
   app: string,
   scope?: RenameScope,
-) {
+  libraryRoot = "",
+): RenameQuestion & { message: string } {
   const title = all.filter(
     (f) => f.source_id === file.source_id && f.title_id === file.title_id,
   );
@@ -179,15 +184,26 @@ export function renameQuestion(
     folder: "Rename folder",
     file: "Rename file",
   };
+  // Where each file of the title ends up with this choice. A file
+  // that has choices but not this one is not changed by it.
+  const moves = title.flatMap((f) => {
+    const to =
+      f.choices.length === 0 || !scope
+        ? f.new_path
+        : f.choices.find((c) => c.scope === scope)?.new_path;
+    return to && !f.name_taken ? [{ path: f.path, new_path: to }] : [];
+  });
   return {
     title: `Rename in ${app}?`,
     message: parts.join(" "),
+    lead: parts[0],
+    notes: parts.slice(1),
+    changes: renameChanges(moves, libraryRoot),
     confirmLabel: scope
       ? label[scope]
       : n === 1
         ? "Rename 1 file"
         : `Rename ${n} files`,
-    danger: false,
   };
 }
 
@@ -311,7 +327,7 @@ export default function NamesPage() {
   const [limit, setLimit] = useState(PAGE);
   const report = useNamesReport(libraryId, limit);
 
-  const confirm = useConfirm();
+  const { ask, dialog } = useRenameDialog();
   const rename = useRename();
   // What the last rename came to. It stays until the next one: a
   // refusal says which files may have been renamed all the same.
@@ -323,8 +339,8 @@ export default function NamesPage() {
   const askRename = async (file: NameFile, scope?: RenameScope) => {
     const lib = libs.find((l) => l.id === file.library_id);
     const app = appName(lib?.source_name ?? "");
-    if (!(await confirm(renameQuestion(file, r?.files ?? [], app, scope))))
-      return;
+    const q = renameQuestion(file, r?.files ?? [], app, scope, lib?.root_path);
+    if (!(await ask(q))) return;
     setOutcome(undefined);
     rename.mutate(
       { fileId: file.file_id, scope },
@@ -345,6 +361,7 @@ export default function NamesPage() {
 
   return (
     <div style={{ padding: 24, maxWidth: 1400 }}>
+      {dialog}
       <PageHeader
         title="Names"
         description="Files whose names differ from the ones Pilot and Prism give the files they import now."
