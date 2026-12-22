@@ -15,6 +15,7 @@ import {
   useRename,
   type NameFile,
   type NameSource,
+  type RenameScope,
 } from "@/api/names";
 
 const PAGE = 500;
@@ -67,6 +68,33 @@ export function fileTitle(f: NameFile): string {
 const fileTitleOnly = (f: NameFile) =>
   f.year ? `${f.title} (${f.year})` : f.title;
 
+/** "Prism renamed the folder and 1 file of Heat (1995)." */
+export function renamedText(
+  done: { files: unknown[]; folders: unknown[] },
+  app: string,
+  title: string,
+): string {
+  const n = done.files.length;
+  const files = n === 1 ? "1 file" : `${n} files`;
+  if (done.folders.length > 0) {
+    // With only the folder renamed, the files in it are where they
+    // were, under their own names.
+    return scopeMovedOnlyFolder(done)
+      ? `${app} renamed the folder of ${title}. The files in it kept their names.`
+      : `${app} renamed the folder and ${files} of ${title}.`;
+  }
+  return n === 0
+    ? `${app} renamed nothing.`
+    : `${app} renamed ${files} of ${title}.`;
+}
+
+function scopeMovedOnlyFolder(done: { files: unknown[] }): boolean {
+  const base = (p: string) => p.slice(p.lastIndexOf("/") + 1);
+  return (done.files as { path: string; new_path: string }[]).every(
+    (f) => base(f.path) === base(f.new_path),
+  );
+}
+
 /** One line on how an app's list stands. */
 export function sourceLine(s: NameSource): string {
   const app = appName(s.name);
@@ -84,22 +112,57 @@ export function sourceLine(s: NameSource): string {
     : `${count} Asked ${timeAgo(s.checked_at)}.`;
 }
 
+export const scopeLabel: Record<RenameScope, string> = {
+  both: "File and folder",
+  folder: "Folder only",
+  file: "File only",
+};
+
 /**
  * What a person agrees to before an app renames. The apps rename by
- * title, so it names every file of the title that is in the list.
+ * title, so it names every file of the title that is in the list. scope
+ * is the choice made on the row, for an app that offers one.
  */
-export function renameQuestion(file: NameFile, all: NameFile[], app: string) {
+export function renameQuestion(
+  file: NameFile,
+  all: NameFile[],
+  app: string,
+  scope?: RenameScope,
+) {
   const title = all.filter(
     (f) => f.source_id === file.source_id && f.title_id === file.title_id,
   );
   const n = Math.max(title.length, 1);
   const name = file.year ? `${file.title} (${file.year})` : file.title;
-  const parts = [
-    n === 1
-      ? `${app} will rename 1 file of ${name} to the name shown.`
-      : `${app} will rename ${n} files of ${name} to the names shown: it renames a whole title at once.`,
-  ];
-  const left = title.reduce((sum, f) => sum + f.left_behind, 0);
+  const many = n > 1 ? ` This goes for all ${n} listed files of it.` : "";
+  const parts: string[] = [];
+  if (scope === "both") {
+    parts.push(
+      `${app} will rename the file and the folder of ${name} to the names shown.${many}`,
+    );
+  } else if (scope === "folder") {
+    parts.push(
+      `${app} will rename the folder of ${name} to the name shown. The file keeps its name.${many}`,
+    );
+  } else if (scope === "file") {
+    parts.push(
+      `${app} will rename the file of ${name} to the name shown. It stays in the folder it is in.${many}`,
+    );
+  } else {
+    parts.push(
+      n === 1
+        ? `${app} will rename 1 file of ${name} to the name shown.`
+        : `${app} will rename ${n} files of ${name} to the names shown: it renames a whole title at once.`,
+    );
+  }
+  if (scope === "both" || scope === "folder") {
+    parts.push(
+      "Everything in the folder moves with it. A folder that also holds another title is left as it is.",
+    );
+  }
+  // A subtitle loses its match only when the video's own name changes.
+  const left =
+    scope === "folder" ? 0 : title.reduce((sum, f) => sum + f.left_behind, 0);
   if (left > 0) {
     parts.push(
       left === 1
@@ -111,10 +174,19 @@ export function renameQuestion(file: NameFile, all: NameFile[], app: string) {
     parts.push("A file whose new name is taken is left as it is.");
   }
   parts.push(`Atlas changes no file itself; ${app} does.`);
+  const label: Record<RenameScope, string> = {
+    both: "Rename file and folder",
+    folder: "Rename folder",
+    file: "Rename file",
+  };
   return {
     title: `Rename in ${app}?`,
     message: parts.join(" "),
-    confirmLabel: n === 1 ? "Rename 1 file" : `Rename ${n} files`,
+    confirmLabel: scope
+      ? label[scope]
+      : n === 1
+        ? "Rename 1 file"
+        : `Rename ${n} files`,
     danger: false,
   };
 }
@@ -127,11 +199,21 @@ function FileRow({
 }: {
   file: NameFile;
   library?: Library;
-  onRename: (file: NameFile) => void;
+  onRename: (file: NameFile, scope?: RenameScope) => void;
   /** A rename is being asked for; one at a time. */
   busy: boolean;
 }) {
-  const change = nameChange(file.path, file.new_path, library?.root_path ?? "");
+  // The widest choice first; the row shows where the chosen one leads.
+  const [picked, setPicked] = useState<RenameScope>("both");
+  const choice =
+    file.choices.find((c) => c.scope === picked) ?? file.choices[0];
+  const scope = choice?.scope;
+  const newPath = choice?.new_path ?? file.new_path;
+  const dirOf = (p: string) => p.slice(0, p.lastIndexOf("/"));
+  const folderChanges = choice
+    ? dirOf(newPath) !== dirOf(file.path)
+    : file.folder_changes;
+  const change = nameChange(file.path, newPath, library?.root_path ?? "");
   const row = useRowLink(`/browse/${file.file_id}`);
   return (
     <tr {...row}>
@@ -146,21 +228,25 @@ function FileRow({
           {[library?.name, change.folder].filter(Boolean).join(" / ")}
         </div>
       </td>
-      <td style={{ ...td, minWidth: 260, color: "var(--color-text-secondary)" }}>
+      <td
+        style={{ ...td, minWidth: 260, color: "var(--color-text-secondary)" }}
+      >
         {change.from}
       </td>
       <td style={{ ...td, minWidth: 260 }}>
         {change.to}
-        <div style={{ display: "flex", flexWrap: "wrap", gap: 6, marginTop: 4 }}>
+        <div
+          style={{ display: "flex", flexWrap: "wrap", gap: 6, marginTop: 4 }}
+        >
           {file.name_taken && (
             <span title="A file already has this name, or another file in this list would get it too. The app does not overwrite, so it would leave this file as it is.">
               <StatusPill tone="warn">Name is taken</StatusPill>
             </span>
           )}
-          {file.folder_changes && (
+          {folderChanges && (
             <StatusPill tone="idle">Moves to another folder</StatusPill>
           )}
-          {file.left_behind > 0 && (
+          {file.left_behind > 0 && scope !== "folder" && (
             <span title="Nothing is deleted. These sit beside the video and share its name. The app did not say it would rename them too, so they may keep the old name. A player then stops matching them to the video until you give them the same new name.">
               <StatusPill tone="warn">
                 {file.left_behind === 1
@@ -179,6 +265,21 @@ function FileRow({
         </div>
       </td>
       <td style={{ ...td, whiteSpace: "nowrap" }}>
+        {file.title_id && file.choices.length > 0 && (
+          <select
+            aria-label={`What to rename for ${fileTitle(file)}`}
+            value={scope}
+            onClick={(e) => e.stopPropagation()}
+            onChange={(e) => setPicked(e.target.value as RenameScope)}
+            style={{ ...control, marginRight: 8 }}
+          >
+            {file.choices.map((c) => (
+              <option key={c.scope} value={c.scope}>
+                {scopeLabel[c.scope]}
+              </option>
+            ))}
+          </select>
+        )}
         {file.title_id ? (
           <button
             type="button"
@@ -186,7 +287,7 @@ function FileRow({
             disabled={busy}
             onClick={(e) => {
               e.stopPropagation();
-              onRename(file);
+              onRename(file, scope);
             }}
           >
             Rename in {appName(library?.source_name ?? "")}
@@ -219,28 +320,27 @@ export default function NamesPage() {
   const libs = libraries.data?.libraries ?? [];
   const r = report.data;
 
-  const askRename = async (file: NameFile) => {
+  const askRename = async (file: NameFile, scope?: RenameScope) => {
     const lib = libs.find((l) => l.id === file.library_id);
     const app = appName(lib?.source_name ?? "");
-    if (!(await confirm(renameQuestion(file, r?.files ?? [], app)))) return;
+    if (!(await confirm(renameQuestion(file, r?.files ?? [], app, scope))))
+      return;
     setOutcome(undefined);
-    rename.mutate(file.file_id, {
-      onSuccess: (done) => {
-        const n = done.files.length;
-        setOutcome({
-          ok: true,
-          text:
-            n === 0
-              ? `${app} renamed nothing.`
-              : `${app} renamed ${n === 1 ? "1 file" : `${n} files`} of ${fileTitleOnly(file)}.`,
-        });
+    rename.mutate(
+      { fileId: file.file_id, scope },
+      {
+        onSuccess: (done) =>
+          setOutcome({
+            ok: true,
+            text: renamedText(done, app, fileTitleOnly(file)),
+          }),
+        onError: (err) =>
+          setOutcome({
+            ok: false,
+            text: (err instanceof APIError && err.detail) || err.message,
+          }),
       },
-      onError: (err) =>
-        setOutcome({
-          ok: false,
-          text: (err instanceof APIError && err.detail) || err.message,
-        }),
-    });
+    );
   };
 
   return (
@@ -282,7 +382,8 @@ export default function NamesPage() {
           <p style={{ margin: 0 }}>
             Each app was asked what it would rename, and changed no file. Atlas
             renames nothing itself: "Rename" asks the app to do it, for every
-            file of that movie or series at once.
+            file of that movie or series at once. Where the app can rename the
+            file and its folder apart, choose which before you press it.
           </p>
           {r.sources.length === 0 && (
             <p style={{ ...muted, marginTop: 8 }}>
@@ -357,7 +458,7 @@ export default function NamesPage() {
                     key={f.file_id}
                     file={f}
                     library={libs.find((l) => l.id === f.library_id)}
-                    onRename={(file) => void askRename(file)}
+                    onRename={(file, scope) => void askRename(file, scope)}
                     busy={rename.isPending}
                   />
                 ))}

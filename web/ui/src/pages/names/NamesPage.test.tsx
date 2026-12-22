@@ -4,7 +4,12 @@ import userEvent from "@testing-library/user-event";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { MemoryRouter } from "react-router-dom";
 import { ConfirmProvider } from "@beacon-shared/ConfirmDialog";
-import NamesPage, { fileTitle, renameQuestion, sourceLine } from "./NamesPage";
+import NamesPage, {
+  fileTitle,
+  renamedText,
+  renameQuestion,
+  sourceLine,
+} from "./NamesPage";
 import type { NameFile, NamesReport } from "@/api/names";
 
 const heat: NameFile = {
@@ -13,6 +18,7 @@ const heat: NameFile = {
   source_id: "prism",
   title_id: "m-heat",
   left_behind: 0,
+  choices: [],
   path: "/data/movies/Heat (1995)/heat.1995.mkv",
   new_path: "/data/movies/Heat (1995)/Heat (1995) Bluray-1080p.mkv",
   title: "Heat",
@@ -28,6 +34,7 @@ const wire: NameFile = {
   source_id: "pilot",
   title_id: "s-wire",
   left_behind: 0,
+  choices: [],
   path: "/data/tv/The Wire/s01e02.mkv",
   new_path: "/data/tv/The Wire (2002)/Season 01/The Wire - S01E02.mkv",
   title: "The Wire",
@@ -52,7 +59,7 @@ const report: NamesReport = {
 /** What the server says to a rename request. */
 let renameAnswer: { status: number; body: unknown } = {
   status: 200,
-  body: { app: "pilot", files: [{ path: "a", new_path: "b" }] },
+  body: { app: "pilot", files: [{ path: "/a", new_path: "/b" }], folders: [] },
 };
 
 function renderWith(answer: NamesReport) {
@@ -93,7 +100,7 @@ afterEach(() => {
   vi.unstubAllGlobals();
   renameAnswer = {
     status: 200,
-    body: { app: "pilot", files: [{ path: "a", new_path: "b" }] },
+    body: { app: "pilot", files: [{ path: "/a", new_path: "/b" }], folders: [] },
   };
 });
 
@@ -247,5 +254,123 @@ describe("renaming", () => {
     renderWith({ ...report, files: [{ ...heat, title_id: "" }], total: 1 });
     await screen.findByText("After the next scan");
     expect(screen.queryByRole("button", { name: /Rename in/ })).toBeNull();
+  });
+});
+
+describe("choosing the file, the folder or both", () => {
+  // As Prism lists a movie still under its release name.
+  const dynamite: NameFile = {
+    ...heat,
+    file_id: "f9",
+    title: "A House of Dynamite",
+    title_id: "m-dyn",
+    year: 2025,
+    name_taken: false,
+    left_behind: 1,
+    path: "/data/movies/A.House.Of.Dynamite.2025.1080p/a.house.of.dynamite.mp4",
+    new_path: "/data/movies/A House of Dynamite (2025)/A House of Dynamite (2025).mp4",
+    folder_changes: true,
+    choices: [
+      {
+        scope: "both",
+        new_path: "/data/movies/A House of Dynamite (2025)/A House of Dynamite (2025).mp4",
+      },
+      {
+        scope: "folder",
+        new_path: "/data/movies/A House of Dynamite (2025)/a.house.of.dynamite.mp4",
+      },
+      {
+        scope: "file",
+        new_path: "/data/movies/A.House.Of.Dynamite.2025.1080p/A House of Dynamite (2025).mp4",
+      },
+    ],
+  };
+  const posts = (m: ReturnType<typeof renderWith>) =>
+    m.mock.calls.filter(([, init]) => init?.method === "POST");
+
+  it("shows where the chosen way leads, and asks for that one", async () => {
+    renameAnswer = {
+      status: 200,
+      body: {
+        app: "prism",
+        files: [{ path: "/x/Old/a.mp4", new_path: "/x/New/a.mp4" }],
+        folders: [{ path: "/x/Old", new_path: "/x/New" }],
+      },
+    };
+    const fetchMock = renderWith({ ...report, files: [dynamite], total: 1 });
+    const pick = await screen.findByLabelText(
+      "What to rename for A House of Dynamite (2025)",
+    );
+    const row = pick.closest("tr")!;
+    // File and folder first.
+    expect((pick as HTMLSelectElement).value).toBe("both");
+    expect(
+      within(row).getByText("A House of Dynamite (2025)/A House of Dynamite (2025).mp4"),
+    ).toBeTruthy();
+    expect(within(row).getByText("1 subtitle file may not be renamed")).toBeTruthy();
+
+    // File only: it stays in its folder.
+    await userEvent.selectOptions(pick, "file");
+    expect(within(row).getByText("A House of Dynamite (2025).mp4")).toBeTruthy();
+    expect(within(row).queryByText("Moves to another folder")).toBeNull();
+
+    // Folder only: the file's name stays, so its subtitle still matches.
+    await userEvent.selectOptions(pick, "folder");
+    expect(
+      within(row).getByText("A House of Dynamite (2025)/a.house.of.dynamite.mp4"),
+    ).toBeTruthy();
+    expect(within(row).queryByText("1 subtitle file may not be renamed")).toBeNull();
+
+    await userEvent.click(within(row).getByRole("button", { name: "Rename in Prism" }));
+    await userEvent.click(await screen.findByRole("button", { name: "Rename folder" }));
+    expect((await screen.findByRole("status")).textContent).toBe(
+      "Prism renamed the folder of A House of Dynamite (2025). The files in it kept their names.",
+    );
+    const sent = posts(fetchMock);
+    expect(sent).toHaveLength(1);
+    expect(String(sent[0][0])).toContain("/files/f9/rename");
+    expect(JSON.parse(String(sent[0][1]?.body))).toEqual({ scope: "folder" });
+  });
+
+  it("offers no choice where there is one way only, and sends no scope", async () => {
+    const fetchMock = renderWith(report);
+    await screen.findByRole("button", { name: "Rename in Pilot" });
+    expect(screen.queryByLabelText(/What to rename/)).toBeNull();
+    await userEvent.click(screen.getByRole("button", { name: "Rename in Pilot" }));
+    await userEvent.click(await screen.findByRole("button", { name: "Rename 1 file" }));
+    await screen.findByRole("status");
+    expect(JSON.parse(String(posts(fetchMock)[0][1]?.body))).toEqual({});
+  });
+
+  it("says what each choice does before asking", () => {
+    const both = renameQuestion(dynamite, [dynamite], "Prism", "both");
+    expect(both.confirmLabel).toBe("Rename file and folder");
+    expect(both.message).toContain("will rename the file and the folder of A House of Dynamite (2025)");
+    expect(both.message).toContain("Everything in the folder moves with it");
+    expect(both.message).toContain("1 subtitle file beside the video may not be renamed");
+
+    const folder = renameQuestion(dynamite, [dynamite], "Prism", "folder");
+    expect(folder.confirmLabel).toBe("Rename folder");
+    expect(folder.message).toContain("The file keeps its name.");
+    expect(folder.message).not.toContain("subtitle");
+
+    const file = renameQuestion(dynamite, [dynamite], "Prism", "file");
+    expect(file.confirmLabel).toBe("Rename file");
+    expect(file.message).toContain("It stays in the folder it is in.");
+    expect(file.message).not.toContain("Everything in the folder");
+  });
+
+  it("says what was renamed", () => {
+    const f = { path: "/x/Old/a.mp4", new_path: "/x/New/b.mp4" };
+    const d = { path: "/x/Old", new_path: "/x/New" };
+    expect(renamedText({ files: [f], folders: [d] }, "Prism", "Heat (1995)")).toBe(
+      "Prism renamed the folder and 1 file of Heat (1995).",
+    );
+    expect(renamedText({ files: [f], folders: [] }, "Prism", "Heat (1995)")).toBe(
+      "Prism renamed 1 file of Heat (1995).",
+    );
+    expect(renamedText({ files: [], folders: [] }, "Prism", "Heat (1995)")).toBe(
+      "Prism renamed nothing.",
+    );
   });
 });

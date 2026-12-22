@@ -6,8 +6,8 @@ SELECT DISTINCT title_id FROM owner_records WHERE source_id = ? AND title_id <> 
 DELETE FROM name_proposals WHERE source_id = ?;
 
 -- name: InsertNameProposal :exec
-INSERT INTO name_proposals (source_id, owner_file_id, title_id, path, new_path, extra_files)
-VALUES (?, ?, ?, ?, ?, ?)
+INSERT INTO name_proposals (source_id, owner_file_id, title_id, path, new_path, extra_files, scoped)
+VALUES (?, ?, ?, ?, ?, ?, ?)
 ON CONFLICT (source_id, owner_file_id) DO NOTHING;
 
 -- name: SetSourceNamesResult :exec
@@ -19,7 +19,7 @@ UPDATE sources SET names_error = ? WHERE id = ?;
 -- name: ListNameProposals :many
 -- Only files the last scan found: a proposal for a file Atlas does not
 -- have is not shown.
-SELECT p.source_id, p.title_id, p.path, p.new_path, p.extra_files,
+SELECT p.source_id, p.title_id, p.path, p.new_path, p.extra_files, p.scoped,
        f.id AS file_id, f.library_id, f.owner_title, f.owner_year, f.season, f.episode
 FROM name_proposals p
 JOIN files f ON f.path = p.path AND f.missing_since IS NULL

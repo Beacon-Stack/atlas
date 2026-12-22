@@ -11,20 +11,26 @@ import (
 )
 
 type nameFileBody struct {
-	FileID        string `json:"file_id"`
-	LibraryID     string `json:"library_id"`
-	SourceID      string `json:"source_id"`
-	TitleID       string `json:"title_id" doc:"The app's id for the movie or series. The apps rename by title: a rename asked for one file covers every file here with the same source and title"`
-	Path          string `json:"path"`
-	NewPath       string `json:"new_path" doc:"The path the owning app would give the file"`
-	Title         string `json:"title" doc:"The movie or series, as the app names it"`
-	Year          int64  `json:"year,omitempty"`
-	Season        *int64 `json:"season,omitempty"`
-	Episode       *int64 `json:"episode,omitempty"`
-	ExtraFiles    int64  `json:"extra_files" doc:"Subtitle files the app would move with it"`
-	LeftBehind    int64  `json:"left_behind" doc:"Subtitle files beside the video, named after it, that the app did not say it would move"`
-	FolderChanges bool   `json:"folder_changes" doc:"The file would move to another folder, not only get another name"`
-	NameTaken     bool   `json:"name_taken" doc:"A file already has the new name, or another file in this list would get it too. The apps never overwrite, so this rename would be refused"`
+	FileID        string           `json:"file_id"`
+	LibraryID     string           `json:"library_id"`
+	SourceID      string           `json:"source_id"`
+	TitleID       string           `json:"title_id" doc:"The app's id for the movie or series. The apps rename by title: a rename asked for one file covers every file here with the same source and title"`
+	Path          string           `json:"path"`
+	NewPath       string           `json:"new_path" doc:"The path the owning app would give the file"`
+	Title         string           `json:"title" doc:"The movie or series, as the app names it"`
+	Year          int64            `json:"year,omitempty"`
+	Season        *int64           `json:"season,omitempty"`
+	Episode       *int64           `json:"episode,omitempty"`
+	ExtraFiles    int64            `json:"extra_files" doc:"Subtitle files the app would move with it"`
+	LeftBehind    int64            `json:"left_behind" doc:"Subtitle files beside the video, named after it, that the app did not say it would move"`
+	FolderChanges bool             `json:"folder_changes" doc:"The file would move to another folder, not only get another name"`
+	Choices       []nameChoiceBody `json:"choices" doc:"The ways this file can be renamed when its app can change the name and the folder apart, widest first. Empty when there is one way only; the rename is then asked without a scope"`
+	NameTaken     bool             `json:"name_taken" doc:"A file already has the new name, or another file in this list would get it too. The apps never overwrite, so this rename would be refused"`
+}
+
+type nameChoiceBody struct {
+	Scope   string `json:"scope" enum:"both,folder,file" doc:"both: the file's name and its folder. folder: the folder, the file's name untouched. file: the file's name, in the folder it is in"`
+	NewPath string `json:"new_path" doc:"Where the file would be"`
 }
 
 type nameSourceBody struct {
@@ -51,8 +57,19 @@ type namesReportOutput struct {
 	}
 }
 
+func toChoiceBodies(in []naming.Choice) []nameChoiceBody {
+	out := make([]nameChoiceBody, 0, len(in))
+	for _, c := range in {
+		out = append(out, nameChoiceBody{Scope: c.Scope, NewPath: c.NewPath})
+	}
+	return out
+}
+
 type renameInput struct {
-	ID string `path:"id"`
+	ID   string `path:"id"`
+	Body struct {
+		Scope string `json:"scope,omitempty" enum:"both,folder,file" doc:"One of the file's choices in the names report. Leave out for a file without choices"`
+	}
 }
 
 type renameMoveBody struct {
@@ -62,8 +79,9 @@ type renameMoveBody struct {
 
 type renameOutput struct {
 	Body struct {
-		App   string           `json:"app" doc:"The app that renamed, as Pulse names it"`
-		Files []renameMoveBody `json:"files" doc:"Every file the app moved, subtitle files included"`
+		App     string           `json:"app" doc:"The app that renamed, as Pulse names it"`
+		Files   []renameMoveBody `json:"files" doc:"Every file the app moved, subtitle files included"`
+		Folders []renameMoveBody `json:"folders" doc:"Folders the app renamed as a whole; everything inside one moved with it"`
 	}
 }
 
@@ -95,8 +113,8 @@ func RegisterNamesRoutes(api huma.API, svc *naming.Service) {
 		for _, f := range rep.Files {
 			b.Files = append(b.Files, nameFileBody{
 				FileID: f.FileID, LibraryID: f.LibraryID, SourceID: f.SourceID, TitleID: f.TitleID, Path: f.Path, NewPath: f.NewPath,
-				LeftBehind: f.LeftBehind,
-				Title:      f.Title, Year: f.Year, Season: f.Season, Episode: f.Episode, ExtraFiles: f.ExtraFiles,
+				LeftBehind: f.LeftBehind, Choices: toChoiceBodies(f.Choices),
+				Title: f.Title, Year: f.Year, Season: f.Season, Episode: f.Episode, ExtraFiles: f.ExtraFiles,
 				FolderChanges: f.FolderChanges, NameTaken: f.NameTaken,
 			})
 		}
@@ -108,10 +126,10 @@ func RegisterNamesRoutes(api huma.API, svc *naming.Service) {
 		Method:      http.MethodPost,
 		Path:        "/api/v1/files/{id}/rename",
 		Summary:     "Ask the owning app to rename the files of this file's title",
-		Description: "Atlas renames nothing itself: Pilot or Prism renames the files to its configured format. The apps rename by title, so every file of this file's movie or series in the names report is renamed with it. The app is first asked again what it would do; when that differs from the report, the report is corrected and nothing is renamed (422). 422 also carries an app's refusal, after which some files of the title may have been renamed; 502 means the app could not be asked.",
+		Description: "Atlas renames nothing itself: Pilot or Prism renames the files to its configured format. The apps rename by title, so every file of this file's movie or series in the names report is renamed with it. Prism can rename the file, the movie's folder or both (scope); a folder is renamed as a whole, with everything in it. The app is first asked again what it would do; when that differs from the report, the report is corrected and nothing is renamed (422). 422 also carries an app's refusal, after which some files of the title may have been renamed; 502 means the app could not be asked.",
 		Tags:        []string{"Reports"},
 	}, func(ctx context.Context, in *renameInput) (*renameOutput, error) {
-		done, err := svc.Rename(ctx, in.ID)
+		done, err := svc.Rename(ctx, in.ID, in.Body.Scope)
 		var refused *naming.RefusedError
 		var unreachable *naming.UnreachableError
 		switch {
@@ -130,6 +148,10 @@ func RegisterNamesRoutes(api huma.API, svc *naming.Service) {
 		out.Body.Files = make([]renameMoveBody, 0, len(done.Files))
 		for _, m := range done.Files {
 			out.Body.Files = append(out.Body.Files, renameMoveBody{Path: m.Path, NewPath: m.NewPath})
+		}
+		out.Body.Folders = make([]renameMoveBody, 0, len(done.Folders))
+		for _, m := range done.Folders {
+			out.Body.Folders = append(out.Body.Folders, renameMoveBody{Path: m.Path, NewPath: m.NewPath})
 		}
 		return out, nil
 	})

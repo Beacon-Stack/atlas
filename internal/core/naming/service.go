@@ -24,8 +24,8 @@ type Discoverer interface {
 // Asker asks one app what it would rename, and to rename. *Client
 // implements it.
 type Asker interface {
-	Proposals(ctx context.Context, kind, baseURL, apiKey string, titleIDs []string) ([]Proposal, error)
-	Rename(ctx context.Context, kind, baseURL, apiKey, titleID string) ([]Move, error)
+	Proposals(ctx context.Context, kind, baseURL, apiKey string, titleIDs []string, scope string) ([]Proposal, error)
+	Rename(ctx context.Context, kind, baseURL, apiKey, titleID, scope string) (files, folders []Move, err error)
 }
 
 // Service keeps the list of files each app would rename.
@@ -101,7 +101,7 @@ func (s *Service) Refresh(ctx context.Context) {
 			continue
 		}
 		// The apps are asked before the transaction begins.
-		proposals, err := s.asker.Proposals(ctx, src.Kind, peer.URL, peer.APIKey, titles)
+		proposals, err := s.asker.Proposals(ctx, src.Kind, peer.URL, peer.APIKey, titles, "")
 		if err != nil {
 			if ctx.Err() != nil {
 				return
@@ -144,6 +144,7 @@ func (s *Service) store(ctx context.Context, sourceID, titleID string, proposals
 	for _, p := range proposals {
 		if err := q.InsertNameProposal(ctx, dbgen.InsertNameProposalParams{
 			SourceID: sourceID, OwnerFileID: p.FileID, TitleID: p.TitleID, Path: p.Path, NewPath: p.NewPath, ExtraFiles: int64(p.ExtraFiles),
+			Scoped: boolInt(p.Scoped),
 		}); err != nil {
 			return fmt.Errorf("proposal %s: %w", p.FileID, err)
 		}
@@ -175,10 +176,51 @@ type UnreachableError struct{ Reason string }
 
 func (e *UnreachableError) Error() string { return e.Reason }
 
+func boolInt(b bool) int64 {
+	if b {
+		return 1
+	}
+	return 0
+}
+
 // Renamed is what an app did when asked to rename one title.
 type Renamed struct {
 	App   string // the app's name, as Pulse knows it
 	Files []Move // every file it moved, subtitle files included
+	// Folders it renamed as a whole; everything inside one moved with it.
+	Folders []Move
+}
+
+// scoped returns where a file ends up when only part of a proposal is
+// asked for: ScopeFile keeps the folder, ScopeFolder keeps the name.
+func scoped(filePath, newPath, scope string) string {
+	switch scope {
+	case ScopeFile:
+		return path.Join(path.Dir(filePath), path.Base(newPath))
+	case ScopeFolder:
+		return path.Join(path.Dir(newPath), path.Base(filePath))
+	}
+	return newPath
+}
+
+// Choice is one way a listed file can be renamed.
+type Choice struct {
+	Scope   string
+	NewPath string
+}
+
+// choices returns the ways a proposal can be asked for, widest first.
+// A proposal without scopes, or one that changes only the name or only
+// the folder, has no choice to make and returns none.
+func choices(filePath, newPath string, hasScopes bool) []Choice {
+	if !hasScopes || path.Dir(filePath) == path.Dir(newPath) || path.Base(filePath) == path.Base(newPath) {
+		return nil
+	}
+	return []Choice{
+		{ScopeBoth, newPath},
+		{ScopeFolder, scoped(filePath, newPath, ScopeFolder)},
+		{ScopeFile, scoped(filePath, newPath, ScopeFile)},
+	}
 }
 
 // Rename asks the app that tracks fileID to rename the files of that
@@ -186,10 +228,20 @@ type Renamed struct {
 // title, so every file of the title in the list goes with it. Atlas
 // changes no file; the app does.
 //
+// scope narrows the rename to the file's name (ScopeFile) or its folder
+// (ScopeFolder) for an app that can do that; empty or ScopeBoth is the
+// whole proposal.
+//
 // The app is first asked again what it would do. When that is no longer
 // what the list says, the list is corrected and nothing is renamed: a
 // person agreed to the names they were shown, not to others.
-func (s *Service) Rename(ctx context.Context, fileID string) (Renamed, error) {
+func (s *Service) Rename(ctx context.Context, fileID, scope string) (Renamed, error) {
+	switch scope {
+	case "", ScopeFile, ScopeFolder, ScopeBoth:
+	default:
+		return Renamed{}, refuse("unknown choice %q", scope)
+	}
+
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
@@ -239,28 +291,53 @@ func (s *Service) Rename(ctx context.Context, fileID string) (Renamed, error) {
 		return Renamed{}, &UnreachableError{Reason: src.Name + " is not registered with Pulse"}
 	}
 
+	// What the person was shown for this choice: each listed file at
+	// the part of its new path they asked for.
+	hasScopes := prop.Scoped != 0
+	if !hasScopes && scope != "" {
+		return Renamed{}, refuse("%s renames a title one way only; there is no choice of file or folder", src.Name)
+	}
+	if hasScopes && scope == "" {
+		scope = ScopeBoth
+	}
+	want := map[string]Move{}
+	for _, l := range listed {
+		if to := scoped(l.Path, l.NewPath, scope); to != l.Path {
+			want[l.OwnerFileID] = Move{Path: l.Path, NewPath: to}
+		}
+	}
+	if len(want) == 0 {
+		return Renamed{}, refuse("with that choice there is nothing to rename")
+	}
+
 	title := []string{prop.TitleID}
-	fresh, err := s.asker.Proposals(ctx, src.Kind, peer.URL, peer.APIKey, title)
+	// relist asks what is left to rename and puts that in the list.
+	relist := func() error {
+		left, err := s.asker.Proposals(ctx, src.Kind, peer.URL, peer.APIKey, title, "")
+		if err != nil {
+			return err
+		}
+		return s.store(ctx, src.ID, prop.TitleID, left)
+	}
+	fresh, err := s.asker.Proposals(ctx, src.Kind, peer.URL, peer.APIKey, title, scope)
 	if err != nil {
 		return Renamed{}, &UnreachableError{Reason: fmt.Sprintf("%s could not be asked: %s", src.Name, err)}
 	}
-	if !sameProposals(listed, fresh) {
-		if err := s.store(ctx, src.ID, prop.TitleID, fresh); err != nil {
+	if !sameProposals(want, fresh, hasScopes) {
+		if err := relist(); err != nil {
 			s.logger.Warn("names: could not correct the list", "source", src.Name, "error", err)
 		}
 		return Renamed{}, refuse("what %s would rename has changed since the list was made. Nothing was renamed; look at the list again", src.Name)
 	}
 
-	moves, err := s.asker.Rename(ctx, src.Kind, peer.URL, peer.APIKey, prop.TitleID)
+	moves, folders, err := s.asker.Rename(ctx, src.Kind, peer.URL, peer.APIKey, prop.TitleID, scope)
 	if s.afterRename != nil {
 		defer s.afterRename()
 	}
 	if err != nil {
 		// The app may have renamed some files before it stopped. What
 		// is left to rename is asked again; the scan finds the rest.
-		if left, askErr := s.asker.Proposals(ctx, src.Kind, peer.URL, peer.APIKey, title); askErr == nil {
-			_ = s.store(ctx, src.ID, prop.TitleID, left)
-		}
+		_ = relist()
 		s.logger.Warn("names: rename not completed", "source", src.Name, "title", prop.TitleID, "error", err)
 		var refused *AppRefusedError
 		if errors.As(err, &refused) {
@@ -268,71 +345,122 @@ func (s *Service) Rename(ctx context.Context, fileID string) (Renamed, error) {
 		}
 		return Renamed{}, &UnreachableError{Reason: fmt.Sprintf("%s did not answer the rename properly, so it is not known what was renamed: %s. A scan has started to find out", src.Name, err)}
 	}
-	if err := s.moved(ctx, src.ID, prop.TitleID, libs, moves); err != nil {
+	if err := s.moved(ctx, src.ID, libs, moves, folders); err != nil {
 		// The files are renamed all the same; the scan catches up.
 		s.logger.Warn("names: could not record the new names", "source", src.Name, "error", err)
 	}
-	s.logger.Info("files renamed by their app", "source", src.Name, "title", prop.TitleID, "files", len(moves))
-	return Renamed{App: src.Name, Files: moves}, nil
+	// A rename of only the file or only the folder leaves the other to
+	// do. When the app cannot be asked, the title leaves the list until
+	// the next scan rather than show names that are no longer true.
+	if err := relist(); err != nil {
+		_ = s.q.DeleteNameProposalsByTitle(ctx, dbgen.DeleteNameProposalsByTitleParams{SourceID: src.ID, TitleID: prop.TitleID})
+	}
+	s.logger.Info("files renamed by their app", "source", src.Name, "title", prop.TitleID, "scope", scope,
+		"files", len(moves), "folders", len(folders))
+	return Renamed{App: src.Name, Files: moves, Folders: folders}, nil
 }
 
 // sameProposals reports whether the app would now rename exactly the
-// files the list has, to exactly those names.
-func sameProposals(listed []dbgen.NameProposal, fresh []Proposal) bool {
-	if len(listed) != len(fresh) {
+// files a person was shown, to exactly those names. With mustBeScoped
+// the app must also have said its answer is for the scope asked: an app
+// that ignores the scope would rename something else.
+func sameProposals(want map[string]Move, fresh []Proposal, mustBeScoped bool) bool {
+	if len(want) != len(fresh) {
 		return false
 	}
-	want := make(map[string]Move, len(listed))
-	for _, l := range listed {
-		want[l.OwnerFileID] = Move{Path: l.Path, NewPath: l.NewPath}
-	}
 	for _, f := range fresh {
-		if want[f.FileID] != (Move{Path: f.Path, NewPath: f.NewPath}) {
+		if want[f.FileID] != (Move{Path: f.Path, NewPath: f.NewPath}) || (mustBeScoped && !f.Scoped) {
 			return false
 		}
 	}
 	return true
 }
 
-// moved records what an app renamed: each file's row takes the new
-// path, keeping its id and what was read from the file, and the title
-// leaves the list. Without this the next scan would see the old names
-// gone, which for a large series looks like a mass disappearance.
+// Fixed statements for a folder renamed as a whole: every row below it
+// follows. ?1 is the old folder, ?2 the new; in the first, ?3 and ?4
+// are the same two relative to the library.
+const (
+	moveFolderRowsSQL = `UPDATE OR IGNORE files SET
+		path = ?2 || substr(path, length(?1) + 1),
+		dir = ?2 || substr(dir, length(?1) + 1),
+		rel_path = ?4 || substr(rel_path, length(?3) + 1)
+	WHERE substr(path, 1, length(?1) + 1) = ?1 || '/'`
+
+	moveFolderRecordsSQL = `UPDATE owner_records SET path = ?2 || substr(path, length(?1) + 1)
+	WHERE source_id = ?3 AND substr(path, 1, length(?1) + 1) = ?1 || '/'`
+)
+
+// moved records what an app renamed: each row takes its new path,
+// keeping its id and what was read from the file. Without this the next
+// scan would see the old names gone, which for a large series looks
+// like a mass disappearance.
+//
+// Folders come first: every row below a folder renamed as a whole
+// follows it, subtitles and artwork included. Then the files, each from
+// where its folder's move left it.
 //
 // A move is recorded only when both paths are inside one library of the
 // app; anything else is left for the scan.
-func (s *Service) moved(ctx context.Context, sourceID, titleID string, libs []dbgen.Library, moves []Move) error {
+func (s *Service) moved(ctx context.Context, sourceID string, libs []dbgen.Library, files, folders []Move) error {
+	// inLibrary returns m's new path relative to the library holding
+	// both its paths, or "" when there is none.
+	inLibrary := func(m Move) (root, rel string) {
+		if path.Clean(m.NewPath) != m.NewPath || path.Clean(m.Path) != m.Path {
+			return "", ""
+		}
+		for _, lib := range libs {
+			r := strings.TrimRight(lib.RootPath, "/") + "/"
+			if strings.HasPrefix(m.Path, r) && strings.HasPrefix(m.NewPath, r) {
+				return r, strings.TrimPrefix(m.NewPath, r)
+			}
+		}
+		return "", ""
+	}
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
 	}
 	defer func() { _ = tx.Rollback() }()
 	q := s.q.WithTx(tx)
-	for _, m := range moves {
-		rel := ""
-		for _, lib := range libs {
-			root := strings.TrimRight(lib.RootPath, "/") + "/"
-			if strings.HasPrefix(m.Path, root) && strings.HasPrefix(m.NewPath, root) {
-				rel = strings.TrimPrefix(m.NewPath, root)
+	var done []Move
+	for _, f := range folders {
+		root, rel := inLibrary(f)
+		if rel == "" {
+			continue
+		}
+		if _, err := tx.ExecContext(ctx, moveFolderRowsSQL, f.Path, f.NewPath, strings.TrimPrefix(f.Path, root), rel); err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, moveFolderRecordsSQL, f.Path, f.NewPath, sourceID); err != nil {
+			return err
+		}
+		done = append(done, f)
+	}
+	for _, m := range files {
+		_, rel := inLibrary(m)
+		if rel == "" {
+			continue
+		}
+		from := m.Path
+		for _, f := range done {
+			if strings.HasPrefix(from, f.Path+"/") {
+				from = f.NewPath + strings.TrimPrefix(from, f.Path)
 			}
 		}
-		if rel == "" || path.Clean(m.NewPath) != m.NewPath {
+		if from == m.NewPath {
 			continue
 		}
 		n, err := q.MoveFileRow(ctx, dbgen.MoveFileRowParams{
-			NewPath: m.NewPath, RelPath: rel, Dir: path.Dir(m.NewPath), Name: path.Base(m.NewPath), OldPath: m.Path,
+			NewPath: m.NewPath, RelPath: rel, Dir: path.Dir(m.NewPath), Name: path.Base(m.NewPath), OldPath: from,
 		})
 		if err != nil {
 			return err
 		}
 		if n > 0 {
-			if err := q.MoveOwnerRecord(ctx, dbgen.MoveOwnerRecordParams{NewPath: m.NewPath, SourceID: sourceID, OldPath: m.Path}); err != nil {
+			if err := q.MoveOwnerRecord(ctx, dbgen.MoveOwnerRecordParams{NewPath: m.NewPath, SourceID: sourceID, OldPath: from}); err != nil {
 				return err
 			}
 		}
-	}
-	if err := q.DeleteNameProposalsByTitle(ctx, dbgen.DeleteNameProposalsByTitleParams{SourceID: sourceID, TitleID: titleID}); err != nil {
-		return err
 	}
 	return tx.Commit()
 }
@@ -353,6 +481,10 @@ type File struct {
 	// Subtitle files beside the video, named after it, that the app did
 	// not say it would move. They would keep the old name.
 	LeftBehind int64
+	// Choices are the ways the file can be renamed when its app can
+	// change the name and the folder apart, widest first. Empty when
+	// there is one way only.
+	Choices []Choice
 	// FolderChanges: the file would move to another folder, not only
 	// get another name.
 	FolderChanges bool
@@ -443,8 +575,8 @@ func (s *Service) List(ctx context.Context, libraryID string, limit int) (Report
 		}
 		rep.Files = append(rep.Files, File{
 			FileID: r.FileID, LibraryID: r.LibraryID, SourceID: r.SourceID, TitleID: r.TitleID, Path: r.Path, NewPath: r.NewPath,
-			LeftBehind: left,
-			Title:      r.OwnerTitle, Year: r.OwnerYear, Season: r.Season, Episode: r.Episode, ExtraFiles: r.ExtraFiles,
+			LeftBehind: left, Choices: choices(r.Path, r.NewPath, r.Scoped != 0),
+			Title: r.OwnerTitle, Year: r.OwnerYear, Season: r.Season, Episode: r.Episode, ExtraFiles: r.ExtraFiles,
 			FolderChanges: path.Dir(r.Path) != path.Dir(r.NewPath),
 			NameTaken:     wanted[r.NewPath] > 1,
 		})
