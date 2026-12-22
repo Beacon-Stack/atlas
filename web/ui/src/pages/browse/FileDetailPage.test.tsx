@@ -2,6 +2,8 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { render, screen, within } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
+import userEvent from "@testing-library/user-event";
+import { ConfirmProvider } from "@beacon-shared/ConfirmDialog";
 import FileDetailPage, { trackNotes, videoTrackLine } from "./FileDetailPage";
 import type { FileDetail, MediaFile, Stream } from "@/api/files";
 
@@ -96,11 +98,35 @@ const streams: Stream[] = [
   },
 ];
 
+// What the names report answers, and every request the page made.
+let names: unknown = { sources: [], files: [], total: 0, untracked_videos: 0 };
+let calls: { url: string; init?: RequestInit }[] = [];
+
 function renderWith(detail: FileDetail | null) {
+  calls = [];
   vi.stubGlobal(
     "fetch",
-    vi.fn(async (input: RequestInfo | URL) => {
+    vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input);
+      calls.push({ url, init });
+      if (url.includes("/reports/names")) {
+        return new Response(JSON.stringify(names), { status: 200 });
+      }
+      if (url.includes("/rename")) {
+        return new Response(
+          JSON.stringify({
+            app: "prism",
+            files: [],
+            folders: [
+              {
+                path: "/data/movies/Old",
+                new_path: "/data/movies/Heat (1995)",
+              },
+            ],
+          }),
+          { status: 200 },
+        );
+      }
       if (url.includes("/removal-requests")) {
         return new Response(JSON.stringify({ requests: [] }), { status: 200 });
       }
@@ -125,16 +151,21 @@ function renderWith(detail: FileDetail | null) {
   });
   render(
     <QueryClientProvider client={client}>
-      <MemoryRouter initialEntries={["/browse/f1"]}>
-        <Routes>
-          <Route path="/browse/:id" element={<FileDetailPage />} />
-        </Routes>
-      </MemoryRouter>
+      <ConfirmProvider>
+        <MemoryRouter initialEntries={["/browse/f1"]}>
+          <Routes>
+            <Route path="/browse/:id" element={<FileDetailPage />} />
+          </Routes>
+        </MemoryRouter>
+      </ConfirmProvider>
     </QueryClientProvider>,
   );
 }
 
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => {
+  vi.unstubAllGlobals();
+  names = { sources: [], files: [], total: 0, untracked_videos: 0 };
+});
 
 describe("track text", () => {
   it("describes a video track and a track's notes", () => {
@@ -214,5 +245,101 @@ describe("FileDetailPage", () => {
     expect(
       screen.getByRole("link", { name: "Back to Browse" }),
     ).toBeInTheDocument();
+  });
+});
+
+describe("renaming from the file page", () => {
+  const tracked = { file: { ...file, owner_state: "tracked" }, streams };
+  const source = {
+    id: "s1",
+    name: "prism",
+    kind: "movies",
+    checked_at: "2026-12-22T10:00:00Z",
+    files: 1,
+  };
+  const listed = {
+    file_id: "f1",
+    library_id: "l1",
+    source_id: "s1",
+    title_id: "m1",
+    path: file.path,
+    new_path:
+      "/data/movies/Conan the Barbarian (1982)/Conan the Barbarian (1982).mkv",
+    title: "Conan the Barbarian",
+    year: 1982,
+    extra_files: 0,
+    left_behind: 0,
+    folder_changes: true,
+    name_taken: false,
+    choices: [
+      {
+        scope: "both",
+        new_path:
+          "/data/movies/Conan the Barbarian (1982)/Conan the Barbarian (1982).mkv",
+      },
+      {
+        scope: "folder",
+        new_path: "/data/movies/Conan the Barbarian (1982)/Conan (1982).mkv",
+      },
+      {
+        scope: "file",
+        new_path: "/data/movies/Conan (1982)/Conan the Barbarian (1982).mkv",
+      },
+    ],
+  };
+
+  it("offers the rename its app would make, with the choice", async () => {
+    names = {
+      sources: [source],
+      files: [listed],
+      total: 1,
+      untracked_videos: 0,
+    };
+    renderWith(tracked);
+    const pick = await screen.findByLabelText("What to rename");
+    await userEvent.selectOptions(pick, "file");
+    expect(
+      screen.getByText("Conan the Barbarian (1982).mkv"),
+    ).toBeInTheDocument();
+    await userEvent.click(
+      screen.getByRole("button", { name: "Rename in Prism" }),
+    );
+    await userEvent.click(
+      await screen.findByRole("button", { name: "Rename file" }),
+    );
+    await screen.findByRole("status");
+    const post = calls.find((c) => c.init?.method === "POST");
+    expect(post?.url).toContain("/files/f1/rename");
+    expect(JSON.parse(String(post?.init?.body))).toEqual({ scope: "file" });
+  });
+
+  it("says so when the name is already right, and asks for nothing", async () => {
+    names = { sources: [source], files: [], total: 0, untracked_videos: 0 };
+    renderWith(tracked);
+    expect(
+      await screen.findByText(/already has the name Prism gives it/),
+    ).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /Rename in/ })).toBeNull();
+  });
+
+  it("does not call the name right when the app could not be asked", async () => {
+    names = {
+      sources: [{ ...source, error: "connection refused" }],
+      files: [],
+      total: 0,
+      untracked_videos: 0,
+    };
+    renderWith(tracked);
+    await screen.findByText(/How to remove this file/);
+    expect(screen.queryByText(/already has the name/)).toBeNull();
+    expect(screen.queryByRole("button", { name: /Rename in/ })).toBeNull();
+  });
+
+  it("has no rename for a file no app tracks", async () => {
+    renderWith({ file: { ...file, owner_state: "untracked" }, streams });
+    expect(
+      await screen.findByText(/Prism does not track this file/),
+    ).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /Rename in/ })).toBeNull();
   });
 });

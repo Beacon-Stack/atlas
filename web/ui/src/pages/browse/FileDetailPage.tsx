@@ -17,6 +17,7 @@ import {
 import StatusPill from "@/components/StatusPill";
 import RemovalHelp from "@/components/RemovalHelp";
 import MarkForRemoval from "@/components/MarkForRemoval";
+import RenameInApp from "@/components/RenameInApp";
 import { fileRemoval } from "@/lib/removal";
 import { useLibraries } from "@/api/libraries";
 import { useFile, type MediaFile, type Stream } from "@/api/files";
@@ -372,6 +373,11 @@ export default function FileDetailPage() {
           gap: 12,
         }}
       >
+        <RenameInApp
+          file={f}
+          sourceName={library?.source_name}
+          libraryRoot={library?.root_path}
+        />
         <MarkForRemoval
           file={f}
           sourceName={library?.source_name}
