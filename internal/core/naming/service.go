@@ -210,11 +210,17 @@ type Choice struct {
 }
 
 // choices returns the ways a proposal can be asked for, widest first.
-// A proposal without scopes, or one that changes only the name or only
-// the folder, has no choice to make and returns none.
+// A proposal that changes only the name or only the folder has the one
+// way, so a person is still told which it is. A proposal of an app
+// without scopes has none.
 func choices(filePath, newPath string, hasScopes bool) []Choice {
-	if !hasScopes || path.Dir(filePath) == path.Dir(newPath) || path.Base(filePath) == path.Base(newPath) {
+	switch {
+	case !hasScopes:
 		return nil
+	case path.Dir(filePath) == path.Dir(newPath):
+		return []Choice{{ScopeFile, newPath}}
+	case path.Base(filePath) == path.Base(newPath):
+		return []Choice{{ScopeFolder, newPath}}
 	}
 	return []Choice{
 		{ScopeBoth, newPath},
@@ -482,8 +488,9 @@ type File struct {
 	// not say it would move. They would keep the old name.
 	LeftBehind int64
 	// Choices are the ways the file can be renamed when its app can
-	// change the name and the folder apart, widest first. Empty when
-	// there is one way only.
+	// change the name and the folder apart, widest first: three when
+	// both would change, one when only one would. Empty for an app
+	// that renames one way only.
 	Choices []Choice
 	// FolderChanges: the file would move to another folder, not only
 	// get another name.

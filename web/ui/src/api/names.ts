@@ -30,7 +30,8 @@ export interface NameFile {
   left_behind: number;
   /**
    * The ways the file can be renamed when its app can change the name
-   * and the folder apart, widest first. Empty when there is one way only.
+   * and the folder apart, widest first: three when both would change,
+   * one when only one would. Empty for an app that renames one way only.
    */
   choices: NameChoice[];
   /** The file would move to another folder, not only get another name. */

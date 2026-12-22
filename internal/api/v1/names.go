@@ -24,7 +24,7 @@ type nameFileBody struct {
 	ExtraFiles    int64            `json:"extra_files" doc:"Subtitle files the app would move with it"`
 	LeftBehind    int64            `json:"left_behind" doc:"Subtitle files beside the video, named after it, that the app did not say it would move"`
 	FolderChanges bool             `json:"folder_changes" doc:"The file would move to another folder, not only get another name"`
-	Choices       []nameChoiceBody `json:"choices" doc:"The ways this file can be renamed when its app can change the name and the folder apart, widest first. Empty when there is one way only; the rename is then asked without a scope"`
+	Choices       []nameChoiceBody `json:"choices" doc:"The ways this file can be renamed when its app can change the name and the folder apart, widest first: three when both would change, one when only one would. Empty for an app that renames one way only; the rename is then asked without a scope"`
 	NameTaken     bool             `json:"name_taken" doc:"A file already has the new name, or another file in this list would get it too. The apps never overwrite, so this rename would be refused"`
 }
 

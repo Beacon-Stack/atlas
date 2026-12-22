@@ -342,6 +342,22 @@ describe("choosing the file, the folder or both", () => {
     expect(JSON.parse(String(posts(fetchMock)[0][1]?.body))).toEqual({});
   });
 
+  it("names the one way when only the folder is left to rename", async () => {
+    const folderOnly: NameFile = {
+      ...dynamite,
+      left_behind: 0,
+      path: "/data/movies/A.House.Of.Dynamite.2025.1080p/A House of Dynamite (2025).mp4",
+      choices: [dynamite.choices[0]].map((c) => ({ ...c, scope: "folder" as const })),
+    };
+    const fetchMock = renderWith({ ...report, files: [folderOnly], total: 1 });
+    await userEvent.click(await screen.findByRole("button", { name: "Rename in Prism" }));
+    expect(screen.queryByLabelText(/What to rename/)).toBeNull();
+    expect(await screen.findByText(/will rename the folder of A House of Dynamite \(2025\)/)).toBeTruthy();
+    await userEvent.click(screen.getByRole("button", { name: "Rename folder" }));
+    await screen.findByRole("status");
+    expect(JSON.parse(String(posts(fetchMock)[0][1]?.body))).toEqual({ scope: "folder" });
+  });
+
   it("says what each choice does before asking", () => {
     const both = renameQuestion(dynamite, [dynamite], "Prism", "both");
     expect(both.confirmLabel).toBe("Rename file and folder");
