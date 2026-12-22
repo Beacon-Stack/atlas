@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { Link } from "react-router-dom";
-import { useConfirm } from "@beacon-shared/ConfirmDialog";
+import { useRenameDialog } from "@/components/RenameDialog";
 import { APIError } from "@/api/client";
 import type { MediaFile } from "@/api/files";
 import { useNamesReport, useRename, type RenameScope } from "@/api/names";
@@ -48,7 +48,7 @@ export default function RenameInApp({
   libraryRoot?: string;
 }) {
   const report = useNamesReport(file.library_id, MOST);
-  const confirm = useConfirm();
+  const { ask: askFirst, dialog } = useRenameDialog();
   const rename = useRename();
   const [picked, setPicked] = useState<RenameScope>("both");
   // What the last rename came to; it stays while the page is open.
@@ -106,8 +106,8 @@ export default function RenameInApp({
   const title = listed.year ? `${listed.title} (${listed.year})` : listed.title;
 
   const ask = async () => {
-    if (!(await confirm(renameQuestion(listed, r?.files ?? [], app, scope))))
-      return;
+    const q = renameQuestion(listed, r?.files ?? [], app, scope, libraryRoot);
+    if (!(await askFirst(q))) return;
     setOutcome(undefined);
     rename.mutate(
       { fileId: file.id, scope },
@@ -125,6 +125,7 @@ export default function RenameInApp({
 
   return (
     <div>
+      {dialog}
       <p style={text}>
         {app} would name this{" "}
         <span style={{ color: "var(--color-text-primary)" }}>{change.to}</span>
