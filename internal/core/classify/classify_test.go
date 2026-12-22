@@ -79,3 +79,29 @@ func TestSkipped(t *testing.T) {
 		}
 	}
 }
+
+func TestJunkKind(t *testing.T) {
+	for rel, want := range map[string]string{
+		"Heat/RARBG.txt":         JunkText,
+		"Heat/heat.nfo":          JunkText,
+		"Heat/.DS_Store":         JunkText,
+		"Heat/Sample/sample.mkv": JunkSample,
+		"Heat/heat.rar":          JunkArchive,
+		"Heat/heat.r07":          JunkArchive,
+		"Heat/heat.r123":         JunkArchive,
+		"Heat/heat.mkv.part":     JunkArchive,
+		"Heat/poster.jpg":        JunkImage,
+		// Never clutter.
+		"Heat/heat.mkv":            "",
+		"Heat/heat.en.srt":         "",
+		"Heat/Extras/making.mkv":   "",
+		"Heat/movie.xml":           "",
+		"Heat/notes.rtf":           "",
+		"Heat/heat.rev":            "",
+		"Heat/file-without-an-ext": "",
+	} {
+		if got := JunkKind(rel, Class(rel)); got != want {
+			t.Errorf("JunkKind(%q) = %q; want %q", rel, got, want)
+		}
+	}
+}

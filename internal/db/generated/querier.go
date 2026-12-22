@@ -9,6 +9,9 @@ import (
 )
 
 type Querier interface {
+	// Files of other titles the app has below a folder. dir is absolute and
+	// has no slash at its end.
+	CountOtherTitlesBelow(ctx context.Context, arg CountOtherTitlesBelowParams) (int64, error)
 	CountOwnerStatesByLibrary(ctx context.Context) ([]CountOwnerStatesByLibraryRow, error)
 	// Records whose file Atlas has not found, per source.
 	CountRecordsWithoutFile(ctx context.Context) ([]CountRecordsWithoutFileRow, error)
@@ -30,6 +33,7 @@ type Querier interface {
 	GetFile(ctx context.Context, id string) (File, error)
 	GetLibrary(ctx context.Context, id string) (Library, error)
 	GetNameProposalByPath(ctx context.Context, path string) (NameProposal, error)
+	GetOwnerRecordByPath(ctx context.Context, arg GetOwnerRecordByPathParams) (OwnerRecord, error)
 	GetProbeRaw(ctx context.Context, fileID string) (string, error)
 	GetSource(ctx context.Context, id string) (Source, error)
 	InsertDuplicateIgnore(ctx context.Context, arg InsertDuplicateIgnoreParams) error
@@ -44,6 +48,9 @@ type Querier interface {
 	// (samples and extras included), in one library or (with an empty id)
 	// in all. Subtitles, images and the like are not counted.
 	ListFilesForSpaceReport(ctx context.Context, libraryID interface{}) ([]ListFilesForSpaceReportRow, error)
+	// Every file the last scan found below one folder of a library. folder
+	// is relative to the library and has no slash at its end.
+	ListFilesInFolder(ctx context.Context, arg ListFilesInFolderParams) ([]ListFilesInFolderRow, error)
 	ListFilesToFingerprint(ctx context.Context, libraryID string) ([]ListFilesToFingerprintRow, error)
 	// Videos not read yet, and ones that failed before sqlc.arg(retry_before).
 	ListFilesToProbe(ctx context.Context, arg ListFilesToProbeParams) ([]ListFilesToProbeRow, error)

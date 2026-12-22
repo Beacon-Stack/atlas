@@ -10,7 +10,13 @@ const toneColor: Record<Tone, string> = {
 };
 
 /** A short coloured status label. */
-export default function StatusPill({ tone, children }: { tone: Tone; children: ReactNode }) {
+export default function StatusPill({
+  tone,
+  children,
+}: {
+  tone: Tone;
+  children: ReactNode;
+}) {
   const color = toneColor[tone];
   return (
     <span
@@ -23,7 +29,10 @@ export default function StatusPill({ tone, children }: { tone: Tone; children: R
         fontWeight: 500,
         whiteSpace: "nowrap",
         color,
-        background: tone === "idle" ? "var(--color-bg-subtle)" : `color-mix(in srgb, ${color} 12%, transparent)`,
+        background:
+          tone === "idle"
+            ? "var(--color-bg-subtle)"
+            : `color-mix(in srgb, ${color} 12%, transparent)`,
       }}
     >
       {children}

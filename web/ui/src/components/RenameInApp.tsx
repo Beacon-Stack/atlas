@@ -1,9 +1,9 @@
 import { useState } from "react";
 import { Link } from "react-router-dom";
-import { useRenameDialog } from "@/components/RenameDialog";
-import { APIError } from "@/api/client";
+import { useCleanupList } from "@/api/cleanup";
+import { useRenameFlow } from "@/components/useRenameFlow";
 import type { MediaFile } from "@/api/files";
-import { useNamesReport, useRename, type RenameScope } from "@/api/names";
+import { useNamesReport, type RenameScope } from "@/api/names";
 import { nameChange } from "@/lib/names";
 import { appName } from "@/lib/removal";
 import {
@@ -48,11 +48,10 @@ export default function RenameInApp({
   libraryRoot?: string;
 }) {
   const report = useNamesReport(file.library_id, MOST);
-  const { ask: askFirst, dialog } = useRenameDialog();
-  const rename = useRename();
+  const clutter = useCleanupList(file.id);
+  // What the last request came to stays while the page is open.
+  const { run, busy, outcome, dialog } = useRenameFlow();
   const [picked, setPicked] = useState<RenameScope>("both");
-  // What the last rename came to; it stays while the page is open.
-  const [outcome, setOutcome] = useState<{ ok: boolean; text: string }>();
 
   if (!sourceName || file.missing_since) return null;
   const app = appName(sourceName);
@@ -72,8 +71,19 @@ export default function RenameInApp({
 
   const r = report.data;
   const listed = r?.files.find((f) => f.file_id === file.id);
+  const button = (label: string, onClick: () => void) => (
+    <button
+      type="button"
+      style={{ ...control, cursor: busy ? "default" : "pointer" }}
+      disabled={busy}
+      onClick={onClick}
+    >
+      {label}
+    </button>
+  );
+  // Clutter beside the file can go whether or not there is a rename.
+  const junk = clutter.data?.files.length ?? 0;
   if (!listed) {
-    if (result) return result;
     if (file.owner_state === "untracked") {
       return (
         <p style={text}>
@@ -84,15 +94,49 @@ export default function RenameInApp({
     // "Nothing to rename" is said only when the app was asked and the
     // whole list is here.
     const source = r?.sources.find((s) => s.name === sourceName);
-    if (r && source?.checked_at && !source.error && r.files.length >= r.total) {
-      return (
-        <p style={text}>
-          This file already has the name {app} gives it; there is nothing to
-          rename.
-        </p>
-      );
-    }
-    return null;
+    const nameIsRight =
+      r && source?.checked_at && !source.error && r.files.length >= r.total;
+    if (!nameIsRight && junk === 0 && !result) return null;
+    return (
+      <div>
+        {dialog}
+        {nameIsRight && (
+          <p style={text}>
+            This file already has the name {app} gives it; there is nothing to
+            rename.
+          </p>
+        )}
+        {junk > 0 && (
+          <>
+            <p style={{ ...text, marginTop: nameIsRight ? 8 : 0 }}>
+              Its folder holds {junk === 1 ? "1 file" : `${junk} files`} of
+              clutter (release notes, samples, archives, images) that {app} can
+              move to its recycle bin.
+            </p>
+            <div style={{ marginTop: 8 }}>
+              {button(
+                "Clean up folder",
+                () =>
+                  void run({
+                    fileId: file.id,
+                    app,
+                    question: {
+                      title: `Clean up in ${app}?`,
+                      lead: `Nothing is renamed. ${app} removes only the files ticked below.`,
+                      changes: [],
+                      cleanupOnly: true,
+                      notes: [`Atlas changes no file itself; ${app} does.`],
+                      confirmLabel: "",
+                    },
+                    renamed: () => "",
+                  }),
+              )}
+            </div>
+          </>
+        )}
+        {result}
+      </div>
+    );
   }
 
   const choice =
@@ -105,23 +149,14 @@ export default function RenameInApp({
   );
   const title = listed.year ? `${listed.title} (${listed.year})` : listed.title;
 
-  const ask = async () => {
-    const q = renameQuestion(listed, r?.files ?? [], app, scope, libraryRoot);
-    if (!(await askFirst(q))) return;
-    setOutcome(undefined);
-    rename.mutate(
-      { fileId: file.id, scope },
-      {
-        onSuccess: (done) =>
-          setOutcome({ ok: true, text: renamedText(done, app, title) }),
-        onError: (err) =>
-          setOutcome({
-            ok: false,
-            text: (err instanceof APIError && err.detail) || err.message,
-          }),
-      },
-    );
-  };
+  const ask = () =>
+    run({
+      fileId: file.id,
+      app,
+      scope,
+      question: renameQuestion(listed, r?.files ?? [], app, scope, libraryRoot),
+      renamed: (done) => renamedText(done, app, title),
+    });
 
   return (
     <div>
@@ -148,19 +183,7 @@ export default function RenameInApp({
             ))}
           </select>
         )}
-        {listed.title_id && (
-          <button
-            type="button"
-            style={{
-              ...control,
-              cursor: rename.isPending ? "default" : "pointer",
-            }}
-            disabled={rename.isPending}
-            onClick={() => void ask()}
-          >
-            Rename in {app}
-          </button>
-        )}
+        {listed.title_id && button(`Rename in ${app}`, () => void ask())}
       </div>
       {result}
     </div>

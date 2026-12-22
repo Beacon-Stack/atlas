@@ -69,10 +69,27 @@ let renameAnswer: { status: number; body: unknown } = {
   body: { app: "pilot", files: [{ path: "/a", new_path: "/b" }], folders: [] },
 };
 
+/** The clutter beside a file, and what the server says to removing it. */
+let junk: unknown[] = [];
+let cleanupAnswer: { status: number; body: unknown } = {
+  status: 200,
+  body: { app: "prism", files: 2, bytes: 0, failed: [] },
+};
+
 function renderWith(answer: NamesReport) {
   const fetchMock = vi.fn(
     async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input);
+      if (url.includes("/cleanup")) {
+        return init?.method === "POST"
+          ? new Response(JSON.stringify(cleanupAnswer.body), {
+              status: cleanupAnswer.status,
+            })
+          : new Response(
+              JSON.stringify({ app: "prism", folder: "x", files: junk }),
+              { status: 200 },
+            );
+      }
       if (init?.method === "POST") {
         return new Response(JSON.stringify(renameAnswer.body), {
           status: renameAnswer.status,
@@ -116,6 +133,11 @@ function renderWith(answer: NamesReport) {
 }
 
 afterEach(() => {
+  junk = [];
+  cleanupAnswer = {
+    status: 200,
+    body: { app: "prism", files: 2, bytes: 0, failed: [] },
+  };
   vi.unstubAllGlobals();
   renameAnswer = {
     status: 200,
@@ -476,6 +498,119 @@ describe("choosing the file, the folder or both", () => {
     expect(JSON.parse(String(posts(fetchMock)[0][1]?.body))).toEqual({
       scope: "folder",
     });
+  });
+
+  const clutter = [
+    {
+      file_id: "j1",
+      path: "/x/RARBG.txt",
+      name: "RARBG.txt",
+      kind: "text",
+      size_bytes: 31,
+      linked: false,
+    },
+    {
+      file_id: "j2",
+      path: "/x/Sample/s.mkv",
+      name: "Sample/s.mkv",
+      kind: "sample",
+      size_bytes: 1048576,
+      linked: false,
+    },
+    {
+      file_id: "j3",
+      path: "/x/a.rar",
+      name: "a.rar",
+      kind: "archive",
+      size_bytes: 2097152,
+      linked: true,
+    },
+  ];
+
+  it("lists the clutter ticked, removes what stays ticked, then renames", async () => {
+    junk = clutter;
+    renameAnswer = {
+      status: 200,
+      body: {
+        app: "prism",
+        files: [{ path: "/x/a.mp4", new_path: "/x/b.mp4" }],
+        folders: [],
+      },
+    };
+    const fetchMock = renderWith({ ...report, files: [dynamite], total: 1 });
+    await userEvent.click(
+      await screen.findByRole("button", { name: "Rename in Prism" }),
+    );
+    // Every file is listed and ticked; the linked one frees nothing.
+    await screen.findByRole("button", {
+      name: "Rename file and folder and remove 3 files",
+    });
+    expect(screen.getByText("Also remove from this folder")).toBeTruthy();
+    expect(
+      screen.getByText(/these 3 files to its recycle bin, which frees 1 MB/),
+    ).toBeTruthy();
+    expect(screen.getByText(/has another name elsewhere/)).toBeTruthy();
+
+    await userEvent.click(screen.getByRole("checkbox", { name: "a.rar" }));
+    await userEvent.click(
+      screen.getByRole("button", {
+        name: "Rename file and folder and remove 2 files",
+      }),
+    );
+    expect((await screen.findByRole("status")).textContent).toBe(
+      "Prism moved 2 files to its recycle bin. Prism renamed 1 file of A House of Dynamite (2025).",
+    );
+    // Removal first, by the paths the files have now; then the rename.
+    const sent = posts(fetchMock);
+    expect(sent.map(([u]) => String(u).replace(/.*\/files\//, ""))).toEqual([
+      "f9/cleanup",
+      "f9/rename",
+    ]);
+    expect(JSON.parse(String(sent[0][1]?.body))).toEqual({
+      file_ids: ["j1", "j2"],
+    });
+  });
+
+  it("removes nothing when nothing is ticked", async () => {
+    junk = clutter;
+    const fetchMock = renderWith({ ...report, files: [dynamite], total: 1 });
+    await userEvent.click(
+      await screen.findByRole("button", { name: "Rename in Prism" }),
+    );
+    await userEvent.click(
+      await screen.findByRole("button", { name: "Select none" }),
+    );
+    expect(
+      screen.getByText("No file is ticked, so none is removed."),
+    ).toBeTruthy();
+    await userEvent.click(
+      screen.getByRole("button", { name: "Rename file and folder" }),
+    );
+    await screen.findByRole("status");
+    expect(posts(fetchMock).map(([u]) => String(u))).toEqual([
+      expect.stringContaining("/files/f9/rename"),
+    ]);
+  });
+
+  it("renames nothing when the removal is refused", async () => {
+    junk = clutter;
+    cleanupAnswer = {
+      status: 422,
+      body: { detail: "Prism removed nothing: no recycle bin folder is set." },
+    };
+    const fetchMock = renderWith({ ...report, files: [dynamite], total: 1 });
+    await userEvent.click(
+      await screen.findByRole("button", { name: "Rename in Prism" }),
+    );
+    await userEvent.click(
+      await screen.findByRole("button", {
+        name: "Rename file and folder and remove 3 files",
+      }),
+    );
+    expect((await screen.findByRole("alert")).textContent).toBe(
+      "Prism removed nothing: no recycle bin folder is set. Nothing was renamed.",
+    );
+    expect(posts(fetchMock)).toHaveLength(1);
   });
 
   it("says what each choice does before asking", () => {

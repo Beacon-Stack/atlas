@@ -79,8 +79,8 @@ export default function MarkForRemoval({
   if (request?.status === "removed") {
     return (
       <p style={text}>
-        Removed in {app}. It is in the recycle bin of {app} and can be put
-        back from its Review page. The next scan takes it off this list.
+        Removed in {app}. It is in the recycle bin of {app} and can be put back
+        from its Review page. The next scan takes it off this list.
       </p>
     );
   }
@@ -108,10 +108,7 @@ export default function MarkForRemoval({
         Mark for removal in {app}
       </button>
       {linkedPaths.length > 0 && (
-        <p
-          style={{ ...text, marginTop: 6 }}
-          title={linkedPaths.join("\n")}
-        >
+        <p style={{ ...text, marginTop: 6 }} title={linkedPaths.join("\n")}>
           {linkedPaths.length === 1
             ? "This file has one other name in the library. It is removed with it."
             : `This file has ${linkedPaths.length} other names in the library. They are removed with it.`}
@@ -119,13 +116,16 @@ export default function MarkForRemoval({
       )}
       {linkedOutside && (
         <p style={{ ...text, marginTop: 6 }}>
-          This file has another name outside the library, usually the
-          download still being seeded. Removing it here frees no space
-          until that one is gone too.
+          This file has another name outside the library, usually the download
+          still being seeded. Removing it here frees no space until that one is
+          gone too.
         </p>
       )}
       {mark.error && (
-        <p role="alert" style={{ ...text, marginTop: 6, color: "var(--color-danger)" }}>
+        <p
+          role="alert"
+          style={{ ...text, marginTop: 6, color: "var(--color-danger)" }}
+        >
           Not marked:{" "}
           {mark.error instanceof Error ? mark.error.message : "request failed"}
         </p>
