@@ -355,7 +355,7 @@ describe("renaming from the file page", () => {
       screen.getByRole("button", { name: "Clean up folder" }),
     );
     expect(
-      await screen.findByText("Remove from this folder"),
+      await screen.findByRole("table", { name: "Files to remove" }),
     ).toBeInTheDocument();
     expect(screen.queryByText("Before")).toBeNull();
     // With nothing ticked there is nothing to agree to.

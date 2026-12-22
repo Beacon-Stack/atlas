@@ -441,7 +441,7 @@ describe("choosing the file, the folder or both", () => {
     const confirmButton = await screen.findByRole("button", {
       name: "Rename folder",
     });
-    const before = screen.getByText("Before").closest("dl")!;
+    const before = screen.getByRole("table", { name: "What is renamed" });
     expect(
       within(before).getByText("A.House.Of.Dynamite.2025.1080p"),
     ).toBeTruthy();
@@ -545,9 +545,12 @@ describe("choosing the file, the folder or both", () => {
     await screen.findByRole("button", {
       name: "Rename file and folder and remove 3 files",
     });
-    expect(screen.getByText("Also remove from this folder")).toBeTruthy();
+    const removals = screen.getByRole("table", { name: "Files to remove" });
+    expect(within(removals).getAllByRole("row")).toHaveLength(4);
     expect(
-      screen.getByText(/these 3 files to its recycle bin, which frees 1 MB/),
+      screen.getByText(
+        /3 of 3 ticked\. Prism moves them to its recycle bin, which frees 1 MB/,
+      ),
     ).toBeTruthy();
     expect(screen.getByText(/has another name elsewhere/)).toBeTruthy();
 
@@ -578,7 +581,7 @@ describe("choosing the file, the folder or both", () => {
       await screen.findByRole("button", { name: "Rename in Prism" }),
     );
     await userEvent.click(
-      await screen.findByRole("button", { name: "Select none" }),
+      await screen.findByRole("checkbox", { name: "All files" }),
     );
     expect(
       screen.getByText("No file is ticked, so none is removed."),
