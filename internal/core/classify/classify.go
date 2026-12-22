@@ -147,3 +147,57 @@ func Skipped(relPath string) bool {
 	}
 	return SkipFile(parts[len(parts)-1])
 }
+
+// Kinds of clutter a release leaves beside a title, as JunkKind names
+// them.
+const (
+	JunkText    = "text"    // release notes, checksums, links
+	JunkSample  = "sample"  // sample clips
+	JunkArchive = "archive" // the packed copy, or part of one
+	JunkImage   = "image"   // screenshots and artwork
+)
+
+var junkText = map[string]bool{
+	".txt": true, ".nfo": true, ".sfv": true, ".torrent": true, ".website": true, ".url": true,
+	".exe": true, ".ds_store": true, ".diz": true, ".md5": true,
+}
+
+var junkArchive = map[string]bool{".rar": true, ".part": true, ".zip": true, ".7z": true, ".par2": true}
+
+// JunkKind says what kind of clutter a file of the given class is, or
+// "" when it is not clutter. A subtitle, an extra, a video and a file
+// of a kind not listed here are never clutter: a clean-up offers only
+// what this names.
+func JunkKind(relPath, class string) string {
+	ext := Ext(filepath.Base(relPath))
+	switch class {
+	case Sample:
+		return JunkSample
+	case Image:
+		return JunkImage
+	case Metadata, Other:
+	default:
+		return ""
+	}
+	switch {
+	case junkText[ext]:
+		return JunkText
+	case junkArchive[ext], isRarPart(ext):
+		return JunkArchive
+	}
+	return ""
+}
+
+// isRarPart reports whether ext is a part of a split archive: ".r00"
+// to ".r999".
+func isRarPart(ext string) bool {
+	if len(ext) < 4 || len(ext) > 5 || ext[1] != 'r' {
+		return false
+	}
+	for _, c := range ext[2:] {
+		if c < '0' || c > '9' {
+			return false
+		}
+	}
+	return true
+}

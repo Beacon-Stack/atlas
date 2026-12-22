@@ -1,11 +1,8 @@
 import { useState, type CSSProperties } from "react";
 import { Link } from "react-router-dom";
 import PageHeader from "@beacon-shared/PageHeader";
-import {
-  useRenameDialog,
-  type RenameQuestion,
-} from "@/components/RenameDialog";
-import { APIError } from "@/api/client";
+import type { RenameQuestion } from "@/components/RenameDialog";
+import { useRenameFlow } from "@/components/useRenameFlow";
 import TableScroll from "@beacon-shared/TableScroll";
 import { card } from "@/lib/styles";
 import { timeAgo } from "@/lib/utils";
@@ -15,7 +12,6 @@ import StatusPill from "@/components/StatusPill";
 import { useLibraries, type Library } from "@/api/libraries";
 import {
   useNamesReport,
-  useRename,
   type NameFile,
   type NameSource,
   type RenameScope,
@@ -327,36 +323,29 @@ export default function NamesPage() {
   const [limit, setLimit] = useState(PAGE);
   const report = useNamesReport(libraryId, limit);
 
-  const { ask, dialog } = useRenameDialog();
-  const rename = useRename();
-  // What the last rename came to. It stays until the next one: a
+  // What the last request came to. It stays until the next one: a
   // refusal says which files may have been renamed all the same.
-  const [outcome, setOutcome] = useState<{ ok: boolean; text: string }>();
+  const { run, busy, outcome, dialog } = useRenameFlow();
 
   const libs = libraries.data?.libraries ?? [];
   const r = report.data;
 
-  const askRename = async (file: NameFile, scope?: RenameScope) => {
+  const askRename = (file: NameFile, scope?: RenameScope) => {
     const lib = libs.find((l) => l.id === file.library_id);
     const app = appName(lib?.source_name ?? "");
-    const q = renameQuestion(file, r?.files ?? [], app, scope, lib?.root_path);
-    if (!(await ask(q))) return;
-    setOutcome(undefined);
-    rename.mutate(
-      { fileId: file.file_id, scope },
-      {
-        onSuccess: (done) =>
-          setOutcome({
-            ok: true,
-            text: renamedText(done, app, fileTitleOnly(file)),
-          }),
-        onError: (err) =>
-          setOutcome({
-            ok: false,
-            text: (err instanceof APIError && err.detail) || err.message,
-          }),
-      },
-    );
+    return run({
+      fileId: file.file_id,
+      app,
+      scope,
+      question: renameQuestion(
+        file,
+        r?.files ?? [],
+        app,
+        scope,
+        lib?.root_path,
+      ),
+      renamed: (done) => renamedText(done, app, fileTitleOnly(file)),
+    });
   };
 
   return (
@@ -476,7 +465,7 @@ export default function NamesPage() {
                     file={f}
                     library={libs.find((l) => l.id === f.library_id)}
                     onRename={(file, scope) => void askRename(file, scope)}
-                    busy={rename.isPending}
+                    busy={busy}
                   />
                 ))}
               </tbody>

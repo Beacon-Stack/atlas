@@ -100,7 +100,9 @@ describe("MarkForRemoval", () => {
   });
 
   it("shows what the app decided", async () => {
-    serve(() => [request({ detail: "the two files are not identical after all" })]);
+    serve(() => [
+      request({ detail: "the two files are not identical after all" }),
+    ]);
     const first = show();
     expect(
       await screen.findByText(
@@ -141,7 +143,9 @@ describe("MarkForRemoval", () => {
       linkedPaths: ["/data/movies/Other/heat.mkv"],
     });
     expect(
-      await screen.findByText(/one other name in the library\. It is removed with it/),
+      await screen.findByText(
+        /one other name in the library\. It is removed with it/,
+      ),
     ).toBeInTheDocument();
     expect(
       screen.getByText(/another name outside the library/),

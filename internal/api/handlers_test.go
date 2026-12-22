@@ -422,6 +422,54 @@ func TestNames_RenameSaysWhatHappened(t *testing.T) {
 	e.want(502, "POST", "/api/v1/files/heat-720/rename", `{}`)
 }
 
+func TestCleanup_ListsAndAsksTheApp(t *testing.T) {
+	e := newHandlerEnv(t)
+	e.want(404, "GET", "/api/v1/files/nope/cleanup", "")
+	e.want(404, "POST", "/api/v1/files/nope/cleanup", `{"file_ids":["x"]}`)
+	e.want(422, "POST", "/api/v1/files/heat-720/cleanup", `{"file_ids":[]}`)
+
+	// Before the app's file list was read there is nothing to offer.
+	body := e.want(200, "GET", "/api/v1/files/heat-720/cleanup", "")
+	if why, _ := body["why_not"].(string); !strings.Contains(why, "has not been read") {
+		t.Errorf("body = %v; want it to say the file list was not read", body)
+	}
+
+	const dir = "/data/movies/Heat.1995.720p/"
+	e.exec(`UPDATE sources SET records_synced_at = ? WHERE id = 'prism'`, "2026-01-01T00:00:00Z")
+	e.exec(`INSERT INTO owner_records (source_id, owner_file_id, path, title_id, title) VALUES ('prism', 'o1', ?, 'm1', 'Heat')`, dir+"Heat.1995.720p.mkv")
+	e.exec(`INSERT INTO files (id, library_id, path, rel_path, dir, name, ext, class, size_bytes, mtime_ns, first_seen_at, last_seen_at)
+	        SELECT 'junk', library_id, ?, 'Heat.1995.720p/RARBG.txt', dir, 'RARBG.txt', '.txt', 'other', 31, 1, first_seen_at, last_seen_at FROM files WHERE id = 'heat-720'`, dir+"RARBG.txt")
+	body = e.want(200, "GET", "/api/v1/files/heat-720/cleanup", "")
+	files, _ := body["files"].([]any)
+	if len(files) != 1 || body["folder"] != "Heat.1995.720p" || body["app"] != "prism" {
+		t.Fatalf("body = %v; want the one text file in Heat.1995.720p", body)
+	}
+	if f := files[0].(map[string]any); f["file_id"] != "junk" || f["kind"] != "text" || f["name"] != "RARBG.txt" {
+		t.Errorf("file = %v", f)
+	}
+
+	// A file that is not in the list is refused before the app is asked.
+	e.want(422, "POST", "/api/v1/files/heat-720/cleanup", `{"file_ids":["heat-720"]}`)
+
+	e.appCode, e.appBody = http.StatusUnprocessableEntity, `{"detail":"no recycle bin folder is set"}`
+	body = e.want(422, "POST", "/api/v1/files/heat-720/cleanup", `{"file_ids":["junk"]}`)
+	if detail, _ := body["detail"].(string); !strings.Contains(detail, "no recycle bin") {
+		t.Errorf("refusal = %v; want the app's reason", body)
+	}
+	e.appCode = http.StatusInternalServerError
+	e.want(502, "POST", "/api/v1/files/heat-720/cleanup", `{"file_ids":["junk"]}`)
+
+	e.appCode, e.appBody = http.StatusOK, `{"removed":["`+dir+`RARBG.txt"],"failed":[]}`
+	body = e.want(200, "POST", "/api/v1/files/heat-720/cleanup", `{"file_ids":["junk"]}`)
+	if body["files"] != float64(1) || body["bytes"] != float64(31) {
+		t.Errorf("body = %v; want 1 file and 31 bytes", body)
+	}
+	body = e.want(200, "GET", "/api/v1/files/heat-720/cleanup", "")
+	if files, _ := body["files"].([]any); len(files) != 0 {
+		t.Errorf("the removed file is still listed: %v", body)
+	}
+}
+
 func TestAPI_UnknownPathIsA404NotThePage(t *testing.T) {
 	e := newHandlerEnv(t)
 	body := e.want(404, "GET", "/api/v1/does-not-exist", "")

@@ -101,6 +101,8 @@ const streams: Stream[] = [
 // What the names report answers, and every request the page made.
 let names: unknown = { sources: [], files: [], total: 0, untracked_videos: 0 };
 let calls: { url: string; init?: RequestInit }[] = [];
+// The clutter beside the file.
+let junk: unknown[] = [];
 
 function renderWith(detail: FileDetail | null) {
   calls = [];
@@ -109,6 +111,16 @@ function renderWith(detail: FileDetail | null) {
     vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input);
       calls.push({ url, init });
+      if (url.includes("/cleanup")) {
+        return new Response(
+          JSON.stringify(
+            init?.method === "POST"
+              ? { app: "prism", files: 1, bytes: 31, failed: [] }
+              : { app: "prism", folder: "Conan (1982)", files: junk },
+          ),
+          { status: 200 },
+        );
+      }
       if (url.includes("/reports/names")) {
         return new Response(JSON.stringify(names), { status: 200 });
       }
@@ -165,6 +177,7 @@ function renderWith(detail: FileDetail | null) {
 afterEach(() => {
   vi.unstubAllGlobals();
   names = { sources: [], files: [], total: 0, untracked_videos: 0 };
+  junk = [];
 });
 
 describe("track text", () => {
@@ -320,6 +333,49 @@ describe("renaming from the file page", () => {
       await screen.findByText(/already has the name Prism gives it/),
     ).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /Rename in/ })).toBeNull();
+  });
+
+  it("offers a clean-up alone when the name is right but the folder has clutter", async () => {
+    names = { sources: [source], files: [], total: 0, untracked_videos: 0 };
+    junk = [
+      {
+        file_id: "j1",
+        path: "/data/movies/Conan (1982)/RARBG.txt",
+        name: "RARBG.txt",
+        kind: "text",
+        size_bytes: 31,
+        linked: false,
+      },
+    ];
+    renderWith(tracked);
+    expect(
+      await screen.findByText(/holds 1 file of\s+clutter/),
+    ).toBeInTheDocument();
+    await userEvent.click(
+      screen.getByRole("button", { name: "Clean up folder" }),
+    );
+    expect(
+      await screen.findByText("Remove from this folder"),
+    ).toBeInTheDocument();
+    expect(screen.queryByText("Before")).toBeNull();
+    // With nothing ticked there is nothing to agree to.
+    await userEvent.click(screen.getByRole("checkbox", { name: "RARBG.txt" }));
+    expect(
+      screen.getByRole("button", { name: "Remove 0 files" }),
+    ).toBeDisabled();
+    await userEvent.click(screen.getByRole("checkbox", { name: "RARBG.txt" }));
+    await userEvent.click(
+      screen.getByRole("button", { name: "Remove 1 file" }),
+    );
+    expect((await screen.findByRole("status")).textContent).toBe(
+      "Prism moved 1 file to its recycle bin.",
+    );
+    const sent = calls.filter((c) => c.init?.method === "POST");
+    expect(sent).toHaveLength(1);
+    expect(sent[0].url).toContain("/files/f1/cleanup");
+    expect(JSON.parse(String(sent[0].init?.body))).toEqual({
+      file_ids: ["j1"],
+    });
   });
 
   it("does not call the name right when the app could not be asked", async () => {

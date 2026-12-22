@@ -26,6 +26,7 @@ import (
 	v1 "github.com/beacon-stack/atlas/internal/api/v1"
 	"github.com/beacon-stack/atlas/internal/api/ws"
 	"github.com/beacon-stack/atlas/internal/config"
+	"github.com/beacon-stack/atlas/internal/core/cleanup"
 	"github.com/beacon-stack/atlas/internal/core/duplicates"
 	"github.com/beacon-stack/atlas/internal/core/mediaprobe"
 	"github.com/beacon-stack/atlas/internal/core/naming"
@@ -201,6 +202,9 @@ func run() error {
 	names := naming.New(database.SQL, pulseMgr, naming.NewClient(nil), logger)
 	// An app that was asked to rename has changed the disk: look again.
 	names.SetAfterRename(scanner.Wake)
+	// The clutter beside a title, which its app removes on request.
+	clutter := cleanup.New(database.SQL, pulseMgr, cleanup.NewClient(nil), logger)
+	clutter.SetAfterRemove(scanner.Wake)
 	scanner.SetAfterWalk(func(ctx context.Context) {
 		owners.Sync(ctx)
 		names.Refresh(ctx)
@@ -272,6 +276,7 @@ func run() error {
 		// Asks Prism or Pilot to review a file; removes nothing itself.
 		Removal:    removal.New(database.SQL, pulseMgr, nil, logger),
 		Names:      names,
+		Cleanup:    clutter,
 		LogSystem:  logSystem,
 		DockerLogs: beaconlog.NewDockerLogsReader(),
 		Static:     web.ServeStatic(),

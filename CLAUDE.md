@@ -12,7 +12,8 @@ Browse and file detail pages, and a duplicates report (same title,
 identical files), a space report (the Reports page) and a preview of
 the files Pilot and Prism would rename (the Names page). Atlas removes
 nothing; it shows the command to run by hand, and can ask the owning app
-to review a file for removal or to rename a title's files. No re-packaged-copy detection, findings or
+to review a file for removal, to rename a title's files, or to move the
+clutter beside a movie to its recycle bin. No re-packaged-copy detection, findings or
 actions yet.
 
 ## Layout
@@ -36,6 +37,7 @@ Standard Beacon Go app layout, copied from Morse:
 - `internal/core/reports/`: where the disk space goes: files and bytes by library, class, resolution, codec and so on
 - `internal/core/naming/`: asks Pilot and Prism, by a dry run of their own rename, which files they would rename, and on request asks one to rename a title; renames nothing itself
 - `internal/core/removal/`: asks the owning app to review a file for removal; removes nothing
+- `internal/core/cleanup/`: lists the clutter beside a title (release notes, samples, archives, images) and asks the owning app to move it to its recycle bin; removes nothing
 - `internal/core/classify/`: file class from its name (video, sample, subtitle, ...) and folders a scan skips
 - `internal/core/browse/`: the one hand-built SQL query, for the filtered and paged file list
 - `web/ui/`: React 19 + Vite + Tailwind v4 source; `web/static/` is the build output (not committed)
@@ -186,6 +188,40 @@ nothing under the media folders.
   subtitles and artwork included (`moveFolderRowsSQL`,
   `TestRename_ByScope`). After a rename of only the file or only the
   folder, the app is asked what is left and the title stays listed.
+
+## Regression guard: clutter is removed by the app, and only what is listed
+
+The rename dialog also lists the clutter in the title's folder, each
+file with a checkbox (`RenameDialog`, `useRenameFlow`), and the file
+page offers the same as "Clean up folder" when there is nothing to
+rename. Atlas names the files; the app moves them to its recycle bin
+(`POST /api/v1/movies/{id}/cleanup` in Prism). Atlas still touches no
+file.
+
+- What counts as clutter is `classify.JunkKind` alone: text and
+  leftovers, sample clips, archive parts, images. A subtitle, an extra,
+  a video, a file an app tracks, a file the last scan did not find and
+  a file of a kind not listed are never offered (`TestJunkKind`,
+  `TestCandidates_ListsOnlyClutterInTheTitlesFolder`). Widen the list
+  with care: everything in it is ticked by default.
+- Only a movie its app tracks, lying directly in a folder directly in
+  the library, with no other title's file below it, has a list;
+  otherwise `why_not` says so
+  (`TestCandidates_SaysWhyThereIsNothingToCleanUp`).
+- `Service.Remove` sends only files that are in the list at that
+  moment. One that is not refuses the request without asking the app
+  (`TestRemove_RefusedWithoutAskingTheApp`).
+- Prism checks every file again and refuses the whole request when one
+  fails. Do not rely on that alone, and do not drop Atlas's own checks
+  because of it.
+- Rows are dropped only for paths that were asked for and that the app
+  says it removed (`TestRemove_DropsOnlyWhatTheAppRemoved`). An answer
+  that got lost drops none and starts a scan.
+- The page removes first, then renames: the files are named by the
+  paths they have now. A removal that fails stops before the rename.
+- It runs only when a person agrees to the list. Do not call
+  `Service.Remove` from a scan, a schedule or a loop over titles.
+- Pilot has no clean-up request, so a series has no list.
 
 When actions do ship, a file Pilot or Prism tracks is changed only by
 asking that app; Atlas acts directly only on files no app tracks, and
