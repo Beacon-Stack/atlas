@@ -41,8 +41,8 @@ type spaceReportOutput struct {
 		Bytes      int64 `json:"bytes"`
 		OtherNames int64 `json:"other_names" doc:"Names left out because they are another name (a hard link) of a file already counted"`
 
-		Libraries []spaceSliceBody `json:"libraries" doc:"Every file, by library id"`
-		Classes   []spaceSliceBody `json:"classes" doc:"Every file, by class"`
+		Libraries []spaceSliceBody `json:"libraries" doc:"Every video file, by library id"`
+		Classes   []spaceSliceBody `json:"classes" doc:"Every video file, by class: video, sample or extra"`
 
 		Owners      []spaceSliceBody  `json:"owners" doc:"Videos, by whether the owning app tracks them: tracked, untracked, or empty when not compared yet"`
 		Resolutions []spaceSliceBody  `json:"resolutions" doc:"Videos"`
@@ -70,7 +70,7 @@ func RegisterReportsRoutes(api huma.API, db *sql.DB) {
 		Method:      http.MethodGet,
 		Path:        "/api/v1/reports/space",
 		Summary:     "Say where the disk space goes",
-		Description: "Files and bytes by library, class, resolution, codec, HDR kind, container and audio format, and the largest folders. Every list is ordered largest first. Files the last scan did not find are left out, and a file with several names (hard links) is counted once.",
+		Description: "Files and bytes by library, class, resolution, codec, HDR kind, container and audio format, and the largest folders. Every list is ordered largest first. Only video files are counted (samples and extras included): subtitles, images and other files are not. Files the last scan did not find are left out, and a file with several names (hard links) is counted once.",
 		Tags:        []string{"Reports"},
 	}, func(ctx context.Context, in *spaceReportInput) (*spaceReportOutput, error) {
 		s, err := reports.SpaceReport(ctx, db, in.LibraryID)

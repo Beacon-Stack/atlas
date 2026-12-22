@@ -128,7 +128,7 @@ func toFileBody(f browse.File) fileBody {
 
 type filesInput struct {
 	LibraryID  string `query:"library_id" doc:"Only files of this library"`
-	Class      string `query:"class" enum:"video,sample,extra,subtitle,image,metadata,other" doc:"Only files of this class"`
+	Class      string `query:"class" enum:"video,sample,extra" doc:"Only files of this class. The list holds video files only: subtitles, images and other files are never in it"`
 	Query      string `query:"q" maxLength:"200" doc:"Text to find anywhere in the file name, ignoring case"`
 	Missing    string `query:"missing" enum:"only,hide" doc:"only: just files the last scan did not find. hide: leave those out"`
 	Resolution string `query:"resolution" enum:"2160p,1080p,720p,576p,480p,SD" doc:"Only videos of this resolution"`

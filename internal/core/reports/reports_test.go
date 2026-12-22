@@ -84,16 +84,17 @@ func TestSpaceReport(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if s.Files != 6 || s.Bytes != 1451 || s.OtherNames != 0 {
-		t.Errorf("total = %d files, %d bytes, %d other names; want 6, 1451, 0", s.Files, s.Bytes, s.OtherNames)
+	// The subtitle file is not counted anywhere.
+	if s.Files != 5 || s.Bytes != 1450 || s.OtherNames != 0 {
+		t.Errorf("total = %d files, %d bytes, %d other names; want 5, 1450, 0", s.Files, s.Bytes, s.OtherNames)
 	}
 	for _, c := range []struct {
 		name string
 		got  []Slice
 		want string
 	}{
-		{"libraries", s.Libraries, "l1=5/1351 l2=1/100 "},
-		{"classes", s.Classes, "video=5/1450 subtitle=1/1 "},
+		{"libraries", s.Libraries, "l1=4/1350 l2=1/100 "},
+		{"classes", s.Classes, "video=5/1450 "},
 		{"owners", s.Owners, "tracked=2/900 untracked=3/550 "},
 		{"resolutions", s.Resolutions, "2160p=1/800 1080p=2/500 720p=1/100 =1/50 "},
 		{"video codecs", s.VideoCodecs, "hevc=1/800 h264=3/600 =1/50 "},
@@ -115,7 +116,7 @@ func TestSpaceReport(t *testing.T) {
 		t.Errorf("audio = %+v, want %+v", s.Audio, wantAudio)
 	}
 	wantFolders := []FolderSlice{
-		{LibraryID: "l1", Name: "Heat (1995)", Files: 2, Bytes: 801},
+		{LibraryID: "l1", Name: "Heat (1995)", Files: 1, Bytes: 800},
 		{LibraryID: "l1", Name: "Ronin (1998)", Files: 2, Bytes: 500},
 		{LibraryID: "l1", Name: "Broken", Files: 1, Bytes: 50},
 	}

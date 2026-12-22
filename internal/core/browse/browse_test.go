@@ -31,7 +31,10 @@ func seed(t *testing.T) *sql.DB {
 	// Two files share a size, so the size order needs its tie-break.
 	add("a", "l1", "Alpha.mkv", "video", 300, nil)
 	add("b", "l1", "beta.mkv", "video", 100, nil)
-	add("c", "l1", "Gamma 100%.srt", "subtitle", 100, nil)
+	add("c", "l1", "Gamma 100%.mkv", "sample", 100, nil)
+	// Not a video file: never listed, whatever is asked for.
+	add("s", "l1", "Alpha.srt", "subtitle", 7, nil)
+	add("i", "l2", "poster.jpg", "image", 7, nil)
 	add("d", "l1", "delta_x.mkv", "video", 500, now)
 	add("e", "l2", "Epsilon.mkv", "video", 200, nil)
 	return db
@@ -57,7 +60,8 @@ func TestList_FiltersAndTotals(t *testing.T) {
 	}{
 		{"everything, by path", Filter{}, "abdce", 5, 1200},
 		{"one library", Filter{LibraryID: "l2"}, "e", 1, 200},
-		{"one class", Filter{Class: "subtitle"}, "c", 1, 100},
+		{"one class", Filter{Class: "sample"}, "c", 1, 100},
+		{"a class that is not video", Filter{Class: "subtitle"}, "", 0, 0},
 		{"name search ignores case", Filter{Query: "ALPHA"}, "a", 1, 300},
 		// % and _ in a search are literal characters, not wildcards.
 		{"percent is literal", Filter{Query: "100%"}, "c", 1, 100},

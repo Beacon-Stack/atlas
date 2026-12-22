@@ -198,7 +198,10 @@ func List(ctx context.Context, db *sql.DB, f Filter) (Page, error) {
 		f.Limit = 100
 	}
 
-	var where []string
+	// Only video files are listed. Subtitles, images and the like are
+	// still scanned (a rename or removal has to know about them), but a
+	// person browsing the library is looking for its films and episodes.
+	where := []string{"class IN ('video', 'sample', 'extra')"}
 	var args []any
 	if f.LibraryID != "" {
 		where = append(where, "library_id = ?")

@@ -312,6 +312,6 @@ describe("contentsText", () => {
       total_bytes: 2 * 1024 ** 4,
       last_scan_at: new Date().toISOString(),
     });
-    expect(scanned).toBe("257 videos · 1,353 files · 2 TB · scanned just now");
+    expect(scanned).toBe("257 videos · 2 TB · scanned just now");
   });
 });

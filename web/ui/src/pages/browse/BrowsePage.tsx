@@ -34,6 +34,9 @@ export const classLabel: Record<FileClass, string> = {
   other: "Other",
 };
 
+/** The kinds Browse lists: video files only, never subtitles or images. */
+const listedClasses: FileClass[] = ["video", "sample", "extra"];
+
 const control: CSSProperties = {
   height: 32,
   padding: "0 10px",
@@ -230,7 +233,9 @@ export default function BrowsePage() {
   const start = (name: string) => params.get(name) ?? "";
   const [libraryId, setLibraryId] = useState(start("library_id"));
   const [fileClass, setFileClass] = useState<FileClass | "">(
-    start("class") in classLabel ? (start("class") as FileClass) : "",
+    listedClasses.includes(start("class") as FileClass)
+      ? (start("class") as FileClass)
+      : "",
   );
   const [resolution, setResolution] = useState(start("resolution"));
   const [videoCodec, setVideoCodec] = useState(start("video_codec"));
@@ -292,7 +297,7 @@ export default function BrowsePage() {
 
   return (
     <div style={{ padding: 24 }}>
-      <PageHeader title="Browse" description="Every file in your libraries." />
+      <PageHeader title="Browse" description="Every video file in your libraries." />
 
       <div
         style={{
@@ -330,8 +335,8 @@ export default function BrowsePage() {
           onChange={(e) => setFileClass(e.target.value as FileClass | "")}
           style={control}
         >
-          <option value="">All kinds</option>
-          {(Object.keys(classLabel) as FileClass[]).map((c) => (
+          <option value="">All video files</option>
+          {listedClasses.map((c) => (
             <option key={c} value={c}>
               {classLabel[c]}
             </option>
