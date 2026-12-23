@@ -149,6 +149,7 @@ func NewRouter(cfg RouterConfig) http.Handler {
 		v1.RegisterFilesRoutes(humaAPI, *cfg.Files)
 		v1.RegisterDuplicatesRoutes(humaAPI, cfg.Files.DB)
 		v1.RegisterReportsRoutes(humaAPI, cfg.Files.DB)
+		v1.RegisterFindingsRoutes(humaAPI, cfg.Files.DB)
 	}
 
 	if cfg.Removal != nil {

@@ -362,6 +362,28 @@ func TestReports_Space(t *testing.T) {
 	list(t, body, "libraries")
 }
 
+func TestFindings_ListsWhatNeedsALook(t *testing.T) {
+	e := newHandlerEnv(t)
+	body := e.want(200, "GET", "/api/v1/findings", "")
+	if body["total"] != float64(0) || len(list(t, body, "groups")) != 0 {
+		t.Fatalf("findings = %v; want none", body)
+	}
+	e.exec(`UPDATE files SET probe_state = 'failed', probe_error = 'Invalid data' WHERE id = 'heat-720'`)
+	body = e.want(200, "GET", "/api/v1/findings", "")
+	groups := list(t, body, "groups")
+	if body["total"] != float64(1) || len(groups) != 1 || groups[0]["kind"] != "unreadable" {
+		t.Fatalf("findings = %v; want the one unreadable file", body)
+	}
+	item := groups[0]["items"].([]any)[0].(map[string]any)
+	if item["file_id"] != "heat-720" || item["detail"] != "Invalid data" {
+		t.Errorf("item = %v", item)
+	}
+	body = e.want(200, "GET", "/api/v1/findings?library_id=lib-old", "")
+	if body["total"] != float64(0) {
+		t.Errorf("another library = %v; want none", body)
+	}
+}
+
 func TestReports_Names(t *testing.T) {
 	e := newHandlerEnv(t)
 	body := e.want(200, "GET", "/api/v1/reports/names", "")

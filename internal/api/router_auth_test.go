@@ -209,6 +209,7 @@ var protectedEndpoints = []struct{ method, path string }{
 	{"POST", "/api/v1/duplicates/ignore"},
 	{"DELETE", "/api/v1/duplicates/ignore"},
 	{"GET", "/api/v1/reports/space"},
+	{"GET", "/api/v1/findings"},
 	{"GET", "/api/v1/reports/names"},
 	{"POST", "/api/v1/files/x/rename"},
 	{"GET", "/api/v1/files/x/cleanup"},
