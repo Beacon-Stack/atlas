@@ -91,6 +91,46 @@ func (q *Queries) InsertNameProposal(ctx context.Context, arg InsertNameProposal
 	return err
 }
 
+const listNameHolders = `-- name: ListNameHolders :many
+SELECT p.path, t.id AS holder_id, t.path AS holder_path
+FROM name_proposals p
+JOIN files t ON t.path = p.new_path AND t.missing_since IS NULL AND t.path <> p.path
+JOIN owner_records o ON o.source_id = p.source_id AND o.path = t.path AND o.title_id = p.title_id
+WHERE p.title_id <> ''
+`
+
+type ListNameHoldersRow struct {
+	Path       string `json:"path"`
+	HolderID   string `json:"holderId"`
+	HolderPath string `json:"holderPath"`
+}
+
+// Listed files whose new name is held by another file of the same
+// title: the app has that title twice, and the listed file is a second
+// copy, not a file waiting for a rename.
+func (q *Queries) ListNameHolders(ctx context.Context) ([]ListNameHoldersRow, error) {
+	rows, err := q.db.QueryContext(ctx, listNameHolders)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListNameHoldersRow
+	for rows.Next() {
+		var i ListNameHoldersRow
+		if err := rows.Scan(&i.Path, &i.HolderID, &i.HolderPath); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listNameProposals = `-- name: ListNameProposals :many
 SELECT p.source_id, p.title_id, p.path, p.new_path, p.extra_files, p.scoped,
        f.id AS file_id, f.library_id, f.owner_title, f.owner_year, f.season, f.episode

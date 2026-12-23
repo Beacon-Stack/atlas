@@ -56,6 +56,10 @@ type Querier interface {
 	ListFilesToProbe(ctx context.Context, arg ListFilesToProbeParams) ([]ListFilesToProbeRow, error)
 	ListLibraries(ctx context.Context) ([]Library, error)
 	ListLibrariesBySource(ctx context.Context, sourceID string) ([]Library, error)
+	// Listed files whose new name is held by another file of the same
+	// title: the app has that title twice, and the listed file is a second
+	// copy, not a file waiting for a rename.
+	ListNameHolders(ctx context.Context) ([]ListNameHoldersRow, error)
 	// Only files the last scan found: a proposal for a file Atlas does not
 	// have is not shown.
 	ListNameProposals(ctx context.Context) ([]ListNameProposalsRow, error)

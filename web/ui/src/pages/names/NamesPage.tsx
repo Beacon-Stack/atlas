@@ -250,7 +250,12 @@ function FileRow({
         <div
           style={{ display: "flex", flexWrap: "wrap", gap: 6, marginTop: 4 }}
         >
-          {file.name_taken && (
+          {file.duplicate_of && (
+            <span title="Its app already has this title under this very name, in another file. This one is a second copy, so there is nothing to rename: remove the copy you do not want.">
+              <StatusPill tone="warn">Duplicate</StatusPill>
+            </span>
+          )}
+          {file.name_taken && !file.duplicate_of && (
             <span title="A file already has this name, or another file in this list would get it too. The app does not overwrite, so it would leave this file as it is.">
               <StatusPill tone="warn">Name is taken</StatusPill>
             </span>
@@ -277,7 +282,7 @@ function FileRow({
         </div>
       </td>
       <td style={{ ...td, whiteSpace: "nowrap" }}>
-        {file.title_id && file.choices.length > 1 && (
+        {file.title_id && !file.duplicate_of && file.choices.length > 1 && (
           <select
             aria-label={`What to rename for ${fileTitle(file)}`}
             value={scope}
@@ -292,7 +297,34 @@ function FileRow({
             ))}
           </select>
         )}
-        {file.title_id ? (
+        {file.duplicate_of ? (
+          <span style={{ display: "inline-flex", gap: 8 }}>
+            <Link
+              to={`/browse/${file.duplicate_of.file_id}`}
+              onClick={(e) => e.stopPropagation()}
+              style={{
+                ...control,
+                display: "inline-flex",
+                alignItems: "center",
+                textDecoration: "none",
+              }}
+            >
+              See the other copy
+            </Link>
+            <Link
+              to={`/browse/${file.file_id}`}
+              onClick={(e) => e.stopPropagation()}
+              style={{
+                ...control,
+                display: "inline-flex",
+                alignItems: "center",
+                textDecoration: "none",
+              }}
+            >
+              Remove this copy
+            </Link>
+          </span>
+        ) : file.title_id ? (
           <button
             type="button"
             style={{ ...control, cursor: busy ? "default" : "pointer" }}

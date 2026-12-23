@@ -471,6 +471,12 @@ func (s *Service) moved(ctx context.Context, sourceID string, libs []dbgen.Libra
 	return tx.Commit()
 }
 
+// Holder is the file that already has the name a listed file would get.
+type Holder struct {
+	FileID string
+	Path   string
+}
+
 // File is one file whose app would rename it.
 type File struct {
 	FileID    string // Atlas's id
@@ -499,6 +505,10 @@ type File struct {
 	// this list would get it too. The apps never overwrite, so this
 	// rename would be refused.
 	NameTaken bool
+	// DuplicateOf is set when the new name is held by another file of
+	// the same title in the same app: this file is a second copy of the
+	// title, and no rename can help it. A person removes one of the two.
+	DuplicateOf *Holder
 }
 
 // Source says how one app's list stands.
@@ -540,6 +550,14 @@ func (s *Service) List(ctx context.Context, libraryID string, limit int) (Report
 	taken, err := s.q.ListTakenNewPaths(ctx)
 	if err != nil {
 		return rep, fmt.Errorf("checking the new names: %w", err)
+	}
+	holders, err := s.q.ListNameHolders(ctx)
+	if err != nil {
+		return rep, fmt.Errorf("checking for second copies: %w", err)
+	}
+	holderOf := make(map[string]*Holder, len(holders))
+	for _, h := range holders {
+		holderOf[h.Path] = &Holder{FileID: h.HolderID, Path: h.HolderPath}
 	}
 	if rep.UntrackedVideos, err = s.q.CountUntrackedVideos(ctx); err != nil {
 		return rep, fmt.Errorf("counting untracked videos: %w", err)
@@ -586,6 +604,7 @@ func (s *Service) List(ctx context.Context, libraryID string, limit int) (Report
 			Title: r.OwnerTitle, Year: r.OwnerYear, Season: r.Season, Episode: r.Episode, ExtraFiles: r.ExtraFiles,
 			FolderChanges: path.Dir(r.Path) != path.Dir(r.NewPath),
 			NameTaken:     wanted[r.NewPath] > 1,
+			DuplicateOf:   holderOf[r.Path],
 		})
 	}
 	rep.Sources = make([]Source, 0, len(sources))

@@ -30,6 +30,16 @@ ORDER BY p.path;
 SELECT DISTINCT p.new_path FROM name_proposals p
 JOIN files t ON t.path = p.new_path AND t.missing_since IS NULL;
 
+-- name: ListNameHolders :many
+-- Listed files whose new name is held by another file of the same
+-- title: the app has that title twice, and the listed file is a second
+-- copy, not a file waiting for a rename.
+SELECT p.path, t.id AS holder_id, t.path AS holder_path
+FROM name_proposals p
+JOIN files t ON t.path = p.new_path AND t.missing_since IS NULL AND t.path <> p.path
+JOIN owner_records o ON o.source_id = p.source_id AND o.path = t.path AND o.title_id = p.title_id
+WHERE p.title_id <> '';
+
 -- name: CountUntrackedVideos :one
 SELECT COUNT(*) FROM files WHERE missing_since IS NULL AND owner_state = 'untracked';
 

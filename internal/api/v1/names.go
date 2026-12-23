@@ -25,7 +25,13 @@ type nameFileBody struct {
 	LeftBehind    int64            `json:"left_behind" doc:"Subtitle files beside the video, named after it, that the app did not say it would move"`
 	FolderChanges bool             `json:"folder_changes" doc:"The file would move to another folder, not only get another name"`
 	Choices       []nameChoiceBody `json:"choices" doc:"The ways this file can be renamed when its app can change the name and the folder apart, widest first: three when both would change, one when only one would. Empty for an app that renames one way only; the rename is then asked without a scope"`
+	DuplicateOf   *nameHolderBody  `json:"duplicate_of,omitempty" doc:"Set when the new name is held by another file of the same title in the same app: this file is a second copy, and renaming cannot help. Remove one of the two"`
 	NameTaken     bool             `json:"name_taken" doc:"A file already has the new name, or another file in this list would get it too. The apps never overwrite, so this rename would be refused"`
+}
+
+type nameHolderBody struct {
+	FileID string `json:"file_id"`
+	Path   string `json:"path"`
 }
 
 type nameChoiceBody struct {
@@ -111,12 +117,16 @@ func RegisterNamesRoutes(api huma.API, svc *naming.Service) {
 		}
 		b.Files = make([]nameFileBody, 0, len(rep.Files))
 		for _, f := range rep.Files {
-			b.Files = append(b.Files, nameFileBody{
+			row := nameFileBody{
 				FileID: f.FileID, LibraryID: f.LibraryID, SourceID: f.SourceID, TitleID: f.TitleID, Path: f.Path, NewPath: f.NewPath,
 				LeftBehind: f.LeftBehind, Choices: toChoiceBodies(f.Choices),
 				Title: f.Title, Year: f.Year, Season: f.Season, Episode: f.Episode, ExtraFiles: f.ExtraFiles,
 				FolderChanges: f.FolderChanges, NameTaken: f.NameTaken,
-			})
+			}
+			if f.DuplicateOf != nil {
+				row.DuplicateOf = &nameHolderBody{FileID: f.DuplicateOf.FileID, Path: f.DuplicateOf.Path}
+			}
+			b.Files = append(b.Files, row)
 		}
 		return out, nil
 	})

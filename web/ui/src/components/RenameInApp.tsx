@@ -139,6 +139,18 @@ export default function RenameInApp({
     );
   }
 
+  if (listed.duplicate_of) {
+    return (
+      <p style={text}>
+        This is a second copy: {app} already has this title as{" "}
+        <Link to={`/browse/${listed.duplicate_of.file_id}`}>
+          {nameChange(listed.path, listed.duplicate_of.path, libraryRoot).to}
+        </Link>
+        , the name this file would get. There is nothing to rename. Remove the
+        copy you do not want.
+      </p>
+    );
+  }
   const choice =
     listed.choices.find((c) => c.scope === picked) ?? listed.choices[0];
   const scope = choice?.scope;
