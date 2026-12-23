@@ -320,6 +320,27 @@ describe("renaming", () => {
     expect(String(sent[0][0])).toContain("/files/f2/rename");
   });
 
+  it("flags a second copy as a duplicate, with no rename", async () => {
+    const copy: NameFile = {
+      ...heat,
+      duplicate_of: { file_id: "f7", path: heat.new_path },
+    };
+    renderWith({ ...report, files: [copy], total: 1 });
+    const row = (await screen.findByText("Duplicate")).closest("tr")!;
+    expect(within(row).queryByText("Name is taken")).toBeNull();
+    expect(within(row).queryByRole("button", { name: /Rename in/ })).toBeNull();
+    expect(
+      within(row)
+        .getByRole("link", { name: "See the other copy" })
+        .getAttribute("href"),
+    ).toBe("/browse/f7");
+    expect(
+      within(row)
+        .getByRole("link", { name: "Remove this copy" })
+        .getAttribute("href"),
+    ).toBe(`/browse/${heat.file_id}`);
+  });
+
   it("keeps the reason on the page when the app did not rename", async () => {
     renameAnswer = {
       status: 422,

@@ -146,7 +146,10 @@ The list:
   in any app, and Atlas does not make one up.
 - A new name that a file already has, or that two files would get, is
   shown as taken: the apps do not overwrite
-  (`TestList_SaysWhenTheNewNameIsTaken`). Subtitle files beside a video
+  (`TestList_SaysWhenTheNewNameIsTaken`). When the file holding the name
+  is another file of the same title in the same app, the listed file is
+  a second copy (`duplicate_of`): the row says Duplicate and offers no
+  rename, only the way to the two files. Subtitle files beside a video
   that the app did not say it would move are counted (`left_behind`).
 
 Renaming (`Service.Rename`, `POST /api/v1/files/{id}/rename`, the button

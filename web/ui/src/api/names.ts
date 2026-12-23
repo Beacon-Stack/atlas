@@ -38,6 +38,11 @@ export interface NameFile {
   folder_changes: boolean;
   /** The new name is in use or wanted twice; the app would refuse. */
   name_taken: boolean;
+  /**
+   * Set when the new name is held by another file of the same title in
+   * the same app: this file is a second copy, and renaming cannot help.
+   */
+  duplicate_of?: { file_id: string; path: string };
 }
 
 export interface NameSource {

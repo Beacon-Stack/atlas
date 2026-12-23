@@ -408,13 +408,29 @@ func TestRefresh_ListsWhatTheAppsWouldRename(t *testing.T) {
 func TestList_SaysWhenTheNewNameIsTaken(t *testing.T) {
 	e := newEnv(t)
 	e.asker.answers["movies"] = []Proposal{
-		{FileID: "o-heat-a", Path: "/data/movies/Heat.1995.720p/heat.mkv", NewPath: "/data/movies/Heat (1995)/Heat.1995.1080p.BluRay.mkv"},
-		{FileID: "o-ronin", Path: "/data/movies/Ronin (1998)/Ronin (1998) Bluray-1080p.mkv", NewPath: "/data/movies/Ronin (1998)/Ronin.mkv"},
+		{FileID: "o-heat-a", TitleID: "m-heat", Path: "/data/movies/Heat.1995.720p/heat.mkv", NewPath: "/data/movies/Heat (1995)/Heat.1995.1080p.BluRay.mkv"},
+		{FileID: "o-ronin", TitleID: "m-ronin", Path: "/data/movies/Ronin (1998)/Ronin (1998) Bluray-1080p.mkv", NewPath: "/data/movies/Ronin (1998)/Ronin.mkv"},
 	}
 	e.svc.Refresh(context.Background())
 	rep := e.list("", 0)
 	if len(rep.Files) != 2 || !rep.Files[0].NameTaken || rep.Files[1].NameTaken {
 		t.Fatalf("files = %+v; want heat-a's new name taken by heat-b, ronin's free", rep.Files)
+	}
+	// heat-b is the same movie in Prism: heat-a is a second copy.
+	if d := rep.Files[0].DuplicateOf; d == nil || d.FileID != "heat-b" || rep.Files[1].DuplicateOf != nil {
+		t.Errorf("duplicate of = %+v; want heat-a flagged as a second copy of heat-b, ronin not", d)
+	}
+	// A name held by another title's file, or by a file no app tracks,
+	// is taken but is no second copy.
+	e.asker.answers["movies"] = []Proposal{
+		{FileID: "o-heat-a", TitleID: "m-heat", Path: "/data/movies/Heat.1995.720p/heat.mkv", NewPath: "/data/movies/Ronin (1998)/Ronin (1998) Bluray-1080p.mkv"},
+		{FileID: "o-ronin", TitleID: "m-ronin", Path: "/data/movies/Ronin (1998)/Ronin (1998) Bluray-1080p.mkv", NewPath: "/data/movies/Loose/loose.mkv"},
+	}
+	e.svc.Refresh(context.Background())
+	for _, f := range e.list("", 0).Files {
+		if !f.NameTaken || f.DuplicateOf != nil {
+			t.Errorf("%s: taken %v, duplicate of %+v; want taken and no second copy", f.Path, f.NameTaken, f.DuplicateOf)
+		}
 	}
 
 	e.asker.answers["movies"] = []Proposal{
