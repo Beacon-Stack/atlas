@@ -13,8 +13,9 @@ identical files), a space report (the Reports page) and a preview of
 the files Pilot and Prism would rename (the Names page). Atlas removes
 nothing; it shows the command to run by hand, and can ask the owning app
 to review a file for removal, to rename a title's files, or to move the
-clutter beside a movie to its recycle bin. No re-packaged-copy detection, findings or
-actions yet.
+clutter beside a movie to its recycle bin. The Findings page lists what
+needs a look from what the scan recorded. No re-packaged-copy detection,
+audit policy (languages, codecs, quality) or actions yet.
 
 ## Layout
 
@@ -38,6 +39,7 @@ Standard Beacon Go app layout, copied from Morse:
 - `internal/core/naming/`: asks Pilot and Prism, by a dry run of their own rename, which files they would rename, and on request asks one to rename a title; renames nothing itself
 - `internal/core/removal/`: asks the owning app to review a file for removal; removes nothing
 - `internal/core/cleanup/`: lists the clutter beside a title (release notes, samples, archives, images) and asks the owning app to move it to its recycle bin; removes nothing
+- `internal/core/findings/`: what needs a look (unreadable, empty and missing videos, records without a file, folders with clutter), worked out per request
 - `internal/core/classify/`: file class from its name (video, sample, subtitle, ...) and folders a scan skips
 - `internal/core/browse/`: the one hand-built SQL query, for the filtered and paged file list
 - `web/ui/`: React 19 + Vite + Tailwind v4 source; `web/static/` is the build output (not committed)
@@ -363,6 +365,24 @@ count one (`ListFilesForSpaceReport`), and the Libraries page says only
 videos. Subtitle, image, metadata and other rows stay in `files`
 because renames and removals need them (`left_behind`, `also_paths`).
 Do not stop scanning them to hide them.
+
+## Findings: what must not be reported
+
+`internal/core/findings` reads the database and stores nothing. A wrong
+finding sends a person to fix something that is fine.
+
+- A file no app tracks is not a finding (decided 2026-12-09).
+- Only video files are findings by their own row: a missing subtitle or
+  an empty text file is not (`TestList_FindsWhatTheRowsSay`). A video
+  not read yet is not "unreadable".
+- "Tracked, but not on disk" is said only for a library scanned without
+  an error whose app's file list was read without one. Otherwise the
+  app is named in `unsure`: a share that is away would list every title
+  as lost (`TestList_RecordWithoutFileOnlyWhenSure`).
+- Leftovers are counted by `classify.JunkKind`, the same rule as the
+  clean-up, per folder directly in a library. The file to open is a
+  tracked video lying directly in that folder, because that is where a
+  clean-up can be asked (`TestList_LeftoversPerFolder`).
 
 ## The space report counts a file once
 

@@ -6,7 +6,7 @@ import "./index.css";
 import { ConfirmProvider } from "@beacon-shared/ConfirmDialog";
 import { ErrorBoundary } from "@/components/ErrorBoundary";
 import Shell from "@/layouts/Shell";
-import ComingSoonPage from "@/pages/ComingSoonPage";
+import FindingsPage from "@/pages/findings/FindingsPage";
 import BrowsePage from "@/pages/browse/BrowsePage";
 import DuplicatesPage from "@/pages/duplicates/DuplicatesPage";
 import FileDetailPage from "@/pages/browse/FileDetailPage";
@@ -35,16 +35,7 @@ export default function App() {
                 <Route path="browse" element={<BrowsePage />} />
                 <Route path="browse/:id" element={<FileDetailPage />} />
                 <Route path="duplicates" element={<DuplicatesPage />} />
-                <Route
-                  path="findings"
-                  element={
-                    <ComingSoonPage
-                      title="Findings"
-                      description="Things in the library that need a look."
-                      detail="This page will list untracked files, broken or incomplete files, leftovers and files missing a language you want."
-                    />
-                  }
-                />
+                <Route path="findings" element={<FindingsPage />} />
                 <Route path="names" element={<NamesPage />} />
                 <Route path="reports" element={<ReportsPage />} />
                 <Route path="settings/security" element={<SecurityPage />} />

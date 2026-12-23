@@ -44,6 +44,9 @@ type Querier interface {
 	ListDuplicateIgnores(ctx context.Context) ([]ListDuplicateIgnoresRow, error)
 	ListFileStatsByLibrary(ctx context.Context, libraryID string) ([]ListFileStatsByLibraryRow, error)
 	ListFilesForKeys(ctx context.Context) ([]ListFilesForKeysRow, error)
+	// Files that can be clutter (never a plain video or a subtitle), and
+	// the tracked videos, whose folders say where a clean-up can be asked.
+	ListFilesForLeftovers(ctx context.Context, libraryID interface{}) ([]ListFilesForLeftoversRow, error)
 	// What the space report adds up: every video file the last scan found
 	// (samples and extras included), in one library or (with an empty id)
 	// in all. Subtitles, images and the like are not counted.
@@ -69,6 +72,8 @@ type Querier interface {
 	ListOtherNamesOfFile(ctx context.Context, id string) ([]string, error)
 	// The movies or series a source has files of, from its last file list.
 	ListOwnerTitleIDs(ctx context.Context, sourceID string) ([]string, error)
+	// What an app tracks at a path where the last scan found no file.
+	ListRecordsWithoutFile(ctx context.Context) ([]ListRecordsWithoutFileRow, error)
 	ListRemovalRequests(ctx context.Context) ([]RemovalRequest, error)
 	ListSources(ctx context.Context) ([]Source, error)
 	ListStreamsByFile(ctx context.Context, fileID string) ([]Stream, error)
@@ -78,6 +83,10 @@ type Querier interface {
 	ListTakenNewPaths(ctx context.Context) ([]string, error)
 	ListUnreadableFolders(ctx context.Context) ([]UnreadableFolder, error)
 	ListUnreadableFoldersByLibrary(ctx context.Context, libraryID string) ([]UnreadableFolder, error)
+	// Video files that are a finding by what their own row says: the last
+	// scan did not find them, they are empty, or they could not be read.
+	// In one library or (with an empty id) in all.
+	ListVideosForFindings(ctx context.Context, libraryID interface{}) ([]ListVideosForFindingsRow, error)
 	MarkFileMissing(ctx context.Context, arg MarkFileMissingParams) error
 	MarkLibraryOwnerMissing(ctx context.Context, arg MarkLibraryOwnerMissingParams) error
 	// A file its app renamed keeps its row, and with it its id and what was
