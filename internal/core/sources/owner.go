@@ -37,6 +37,10 @@ func NewOwnerClient(httpClient *http.Client) *OwnerClient {
 	return &OwnerClient{http: httpClient}
 }
 
+// SetTransport makes every request go through rt, which counts and times
+// them. Call it before the client is used.
+func (c *OwnerClient) SetTransport(rt http.RoundTripper) { c.http.Transport = rt }
+
 // Libraries returns the app's libraries: GET /api/v1/libraries, the same
 // route in Pilot and Prism.
 func (c *OwnerClient) Libraries(ctx context.Context, baseURL, apiKey string) ([]OwnerLibrary, error) {

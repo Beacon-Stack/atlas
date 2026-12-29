@@ -73,7 +73,11 @@ func (s *Scanner) probeLibrary(ctx context.Context, lib dbgen.Library) (ok, fail
 		go func() {
 			defer wg.Done()
 			for j := range jobs {
+				began := time.Now()
 				res, raw, err := s.prober.Probe(ctx, j.Path)
+				if ctx.Err() == nil {
+					s.metrics.probe(time.Since(began))
+				}
 				results <- probed{id: j.ID, path: j.Path, res: res, raw: raw, err: err}
 			}
 		}()

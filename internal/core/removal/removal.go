@@ -22,6 +22,8 @@ import (
 	"sync"
 	"time"
 
+	"github.com/prometheus/client_golang/prometheus"
+
 	dbgen "github.com/beacon-stack/atlas/internal/db/generated"
 	"github.com/beacon-stack/atlas/internal/pulse"
 )
@@ -90,6 +92,7 @@ type Service struct {
 	q        *dbgen.Queries
 	discover Discoverer
 	http     *http.Client
+	marks    *prometheus.CounterVec // nil when not instrumented
 	logger   *slog.Logger
 	now      func() time.Time
 
@@ -107,6 +110,39 @@ func New(db *sql.DB, discover Discoverer, httpClient *http.Client, logger *slog.
 		httpClient = &http.Client{Timeout: 15 * time.Second}
 	}
 	return &Service{q: dbgen.New(db), discover: discover, http: httpClient, logger: logger, now: time.Now}
+}
+
+// SetTransport makes every request go through rt, which counts and times
+// them. Call it before the service is used.
+func (s *Service) SetTransport(rt http.RoundTripper) { s.http.Transport = rt }
+
+// Instrument counts the requests to remove a file that are sent to an
+// app. Call it before the service is used.
+func (s *Service) Instrument(reg prometheus.Registerer) {
+	s.marks = prometheus.NewCounterVec(prometheus.CounterOpts{
+		Name: "atlas_removal_marks_total",
+		Help: "Times an app was asked to review a file for removal, by app and outcome: ok (it took the request), refused, failed (no usable answer).",
+	}, []string{"source", "outcome"})
+	reg.MustRegister(s.marks)
+}
+
+// countMark counts one request, sorted by its answer as Mark sorts it.
+func (s *Service) countMark(app string, status int, remoteID string, err error) {
+	if s.marks == nil {
+		return
+	}
+	outcome := "failed"
+	switch {
+	case err != nil:
+	case status == http.StatusOK || status == http.StatusCreated:
+		if remoteID != "" {
+			outcome = "ok"
+		}
+	case status == http.StatusUnprocessableEntity || status == http.StatusBadRequest || status == http.StatusConflict ||
+		status == http.StatusNotFound || status == http.StatusMethodNotAllowed:
+		outcome = "refused"
+	}
+	s.marks.WithLabelValues(app, outcome).Inc()
 }
 
 // remote is the part of the app's answer Atlas reads.
@@ -187,6 +223,7 @@ func (s *Service) Mark(ctx context.Context, fileID, keepFileID, reason string) (
 	}
 	var got remote
 	status, detail, err := s.call(ctx, http.MethodPost, peer, "/api/v1/removal-requests", payload, &got)
+	s.countMark(src.Name, status, got.ID, err)
 	if err != nil {
 		return Request{}, &UnreachableError{Reason: fmt.Sprintf("%s could not be asked: %s", src.Name, err)}
 	}

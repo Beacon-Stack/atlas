@@ -52,6 +52,10 @@ func NewClient(httpClient *http.Client) *Client {
 	return &Client{http: httpClient}
 }
 
+// SetTransport makes every request go through rt, which counts and times
+// them. Call it before the client is used.
+func (c *Client) SetTransport(rt http.RoundTripper) { c.http.Transport = rt }
+
 // Records returns every file the app at baseURL tracks. kind is "tv"
 // (Pilot) or "movies" (Prism).
 func (c *Client) Records(ctx context.Context, kind, baseURL, apiKey string) ([]Record, error) {

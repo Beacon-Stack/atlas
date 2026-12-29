@@ -19,6 +19,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/prometheus/client_golang/prometheus"
+
 	"github.com/beacon-stack/atlas/internal/core/classify"
 	dbgen "github.com/beacon-stack/atlas/internal/db/generated"
 	"github.com/beacon-stack/atlas/internal/pulse"
@@ -53,6 +55,10 @@ func NewClient(h *http.Client) *Client {
 	}
 	return &Client{http: h}
 }
+
+// SetTransport makes every request go through rt, which counts and times
+// them. Call it before the client is used.
+func (c *Client) SetTransport(rt http.RoundTripper) { c.http.Transport = rt }
 
 // Cleanup asks the app at baseURL to move the named files of one movie
 // to its recycle bin. The app checks every file itself and refuses the
@@ -125,6 +131,57 @@ type Service struct {
 	asker       Asker
 	logger      *slog.Logger
 	afterRemove func()
+	metrics     *cleanupMetrics // nil when not instrumented
+}
+
+// cleanupMetrics counts the clean-ups asked of the apps.
+type cleanupMetrics struct {
+	requests, files, bytes *prometheus.CounterVec
+}
+
+// Instrument counts the clean-ups that are sent to an app. Call it
+// before the service is used.
+func (s *Service) Instrument(reg prometheus.Registerer) {
+	m := &cleanupMetrics{
+		requests: prometheus.NewCounterVec(prometheus.CounterOpts{
+			Name: "atlas_cleanup_requests_total",
+			Help: "Times an app was asked to move clutter to its recycle bin, by app and outcome: ok, refused, failed (no usable answer).",
+		}, []string{"source", "outcome"}),
+		files: prometheus.NewCounterVec(prometheus.CounterOpts{
+			Name: "atlas_cleanup_files_total",
+			Help: "Files in those requests, by result: removed (moved to the app's recycle bin) or failed.",
+		}, []string{"source", "result"}),
+		bytes: prometheus.NewCounterVec(prometheus.CounterOpts{
+			Name: "atlas_cleanup_removed_bytes_total",
+			Help: "Size of the clutter the apps removed. A file with another name on disk is left out: its space is not freed.",
+		}, []string{"source"}),
+	}
+	reg.MustRegister(m.requests, m.files, m.bytes)
+	s.metrics = m
+}
+
+func (m *cleanupMetrics) asked(app string, err error) {
+	if m == nil {
+		return
+	}
+	outcome := "ok"
+	var refused *AppRefusedError
+	switch {
+	case errors.As(err, &refused):
+		outcome = "refused"
+	case err != nil:
+		outcome = "failed"
+	}
+	m.requests.WithLabelValues(app, outcome).Inc()
+}
+
+func (m *cleanupMetrics) removed(r Removed) {
+	if m == nil {
+		return
+	}
+	m.files.WithLabelValues(r.App, "removed").Add(float64(r.Files))
+	m.files.WithLabelValues(r.App, "failed").Add(float64(len(r.Failed)))
+	m.bytes.WithLabelValues(r.App).Add(float64(r.Bytes))
 }
 
 // New returns a Service.
@@ -308,6 +365,7 @@ func (s *Service) Remove(ctx context.Context, fileID string, junkIDs []string) (
 	}
 
 	removed, failed, err := s.asker.Cleanup(ctx, peer.URL, peer.APIKey, c.titleID, paths)
+	s.metrics.asked(c.App, err)
 	var refused *AppRefusedError
 	if errors.As(err, &refused) {
 		return Removed{}, refuse("%s removed nothing: %s", c.App, refused.Detail)
@@ -349,6 +407,7 @@ func (s *Service) Remove(ctx context.Context, fileID string, junkIDs []string) (
 		// The files are gone all the same; the scan catches up.
 		s.logger.Warn("cleanup: could not drop the rows of removed files", "source", c.App, "error", err)
 	}
+	s.metrics.removed(out)
 	s.logger.Info("clutter removed by its app", "source", c.App, "title", c.titleID, "folder", c.Folder,
 		"asked", len(paths), "removed", len(removed), "failed", len(failed))
 	if s.afterRemove != nil {

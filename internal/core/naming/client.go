@@ -83,6 +83,10 @@ func NewClient(httpClient *http.Client) *Client {
 	return &Client{http: httpClient}
 }
 
+// SetTransport makes every request go through rt, which counts and times
+// them. Call it before the client is used.
+func (c *Client) SetTransport(rt http.RoundTripper) { c.http.Transport = rt }
+
 // renameURL is the only place a rename address is built. query is
 // dryRunQuery, or applyQuery from Rename alone. scope is empty for an
 // app's one way of renaming.

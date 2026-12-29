@@ -12,6 +12,7 @@ import (
 	chimiddleware "github.com/go-chi/chi/v5/middleware"
 
 	beaconlog "github.com/beacon-stack/pulse/pkg/log"
+	"github.com/beacon-stack/pulse/pkg/metrics"
 
 	"github.com/beacon-stack/atlas/internal/api/middleware"
 	v1 "github.com/beacon-stack/atlas/internal/api/v1"
@@ -58,6 +59,8 @@ type RouterConfig struct {
 	// Cleanup lists the clutter beside a title and asks its app to
 	// remove it. Nil registers no clean-up routes.
 	Cleanup *cleanup.Service
+	// Metrics is what GET /metrics serves. Nil leaves the route out.
+	Metrics *metrics.Registry
 	// Static serves the embedded web UI for every path no API route
 	// matches. Nil serves no UI (tests).
 	Static http.Handler
@@ -65,7 +68,7 @@ type RouterConfig struct {
 
 // NewRouter builds and returns the application HTTP handler.
 //
-// Every /api route except the three auth routes below must be registered
+// /metrics and every /api route except the three auth routes below must be registered
 // on `protected` (or on the huma API, which is mounted on it), never on
 // `r`. router_auth_test.go drives this router and fails when a route is
 // reachable without credentials.
@@ -77,6 +80,8 @@ func NewRouter(cfg RouterConfig) http.Handler {
 	r.Use(middleware.SecurityHeaders)
 	r.Use(middleware.MaxRequestBodySize(1 << 20)) // 1 MiB
 	r.Use(beaconlog.RequestLogger(cfg.Logger, beaconlog.RequestOptions{}))
+	// Outside Recovery, so the 500 a panic becomes is counted.
+	r.Use(cfg.Metrics.Middleware)
 	r.Use(middleware.Recovery(cfg.Logger))
 
 	// Unauthenticated health check for container probes and Pulse.
@@ -98,6 +103,14 @@ func NewRouter(cfg RouterConfig) http.Handler {
 	// request from a local address. Auth is attached per route rather
 	// than by path prefix so nothing can route around it.
 	protected := r.With(auth.Middleware)
+
+	// Metrics for Prometheus. Behind auth like the rest: the figures
+	// name the libraries and say what is in them. A scraper on the local
+	// network gets in as any local client does, unless auth.required is
+	// "enabled"; otherwise it sends X-Api-Key.
+	if cfg.Metrics != nil {
+		protected.Method(http.MethodGet, "/metrics", cfg.Metrics.Handler())
+	}
 
 	// WebSocket endpoint: registered directly on chi so the upgrade
 	// bypasses the huma JSON stack. The hub does no auth of its own.

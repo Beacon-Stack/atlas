@@ -11,6 +11,8 @@ import (
 	"sync"
 	"time"
 
+	"github.com/prometheus/client_golang/prometheus"
+
 	dbgen "github.com/beacon-stack/atlas/internal/db/generated"
 	"github.com/beacon-stack/atlas/internal/pulse"
 )
@@ -43,12 +45,52 @@ type Service struct {
 	// answered: the disk may differ from what Atlas has.
 	afterRename func()
 
+	metrics *renameMetrics // nil when not instrumented
+
 	mu sync.Mutex // one refresh or rename at a time
 }
 
 // SetAfterRename sets what runs after an app was asked to rename
 // (starting a scan). Call it before the service is used.
 func (s *Service) SetAfterRename(fn func()) { s.afterRename = fn }
+
+// renameMetrics counts the renames asked of the apps.
+type renameMetrics struct {
+	requests, files *prometheus.CounterVec
+}
+
+// Instrument counts the renames that are sent to an app. Call it before
+// the service is used.
+func (s *Service) Instrument(reg prometheus.Registerer) {
+	m := &renameMetrics{
+		requests: prometheus.NewCounterVec(prometheus.CounterOpts{
+			Name: "atlas_rename_requests_total",
+			Help: "Times an app was asked to rename a title's files, by app and outcome: ok, refused (it said no or stopped part-way), failed (no usable answer). The dry runs before them are not counted.",
+		}, []string{"source", "outcome"}),
+		files: prometheus.NewCounterVec(prometheus.CounterOpts{
+			Name: "atlas_renamed_files_total",
+			Help: "Files an app said it renamed when asked to, subtitle files included.",
+		}, []string{"source"}),
+	}
+	reg.MustRegister(m.requests, m.files)
+	s.metrics = m
+}
+
+func (m *renameMetrics) asked(app string, files int, err error) {
+	if m == nil {
+		return
+	}
+	outcome := "ok"
+	var refused *AppRefusedError
+	switch {
+	case errors.As(err, &refused):
+		outcome = "refused"
+	case err != nil:
+		outcome = "failed"
+	}
+	m.requests.WithLabelValues(app, outcome).Inc()
+	m.files.WithLabelValues(app).Add(float64(files))
+}
 
 // New builds the service.
 func New(db *sql.DB, discover Discoverer, asker Asker, logger *slog.Logger) *Service {
@@ -337,6 +379,7 @@ func (s *Service) Rename(ctx context.Context, fileID, scope string) (Renamed, er
 	}
 
 	moves, folders, err := s.asker.Rename(ctx, src.Kind, peer.URL, peer.APIKey, prop.TitleID, scope)
+	s.metrics.asked(src.Name, len(moves), err)
 	if s.afterRename != nil {
 		defer s.afterRename()
 	}

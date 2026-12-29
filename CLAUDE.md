@@ -23,6 +23,7 @@ Standard Beacon Go app layout, copied from Morse:
 
 - `cmd/atlas/main.go`: entry point
 - `internal/api/`: Chi + Huma v2 router, `middleware/` (auth), `v1/` handlers, `ws/` hub
+- `internal/appmetrics/`: Atlas's own figures on `/metrics`, and the counting of requests to Pilot and Prism
 - `internal/config/`: Viper config (`ATLAS_*` env vars)
 - `internal/db/`: SQLite open, goose migrations (`migrations/`), sqlc queries (`queries/sqlite/`)
 - `internal/pulse/`: Pulse registration (background `Manager`)
@@ -70,7 +71,7 @@ same-origin` was once treated as a credential and leaked the API key.
 **Run `make test` before touching:**
 
 - `internal/api/middleware/auth.go`, `trust.go`, `localaddr.go`
-- `internal/api/router.go`: every `/api` route goes on `protected` (or the
+- `internal/api/router.go`: `/metrics` and every `/api` route goes on `protected` (or the
   huma API mounted on it), never on `r`. The only unauthenticated routes are
   `/health`, `/api/v1/auth/{status,login,logout}` and the static SPA.
 - `internal/api/ws/hub.go`: has no auth of its own; relies on the router.
@@ -409,6 +410,34 @@ they do, the second one fails every scan with a UNIQUE error on
 (the app was removed from Pulse and registered again): its libraries
 arrive as new ones beside the old, until a person removes the old ones.
 Nothing checks for this yet.
+
+## Metrics
+
+`GET /metrics` serves Prometheus text, behind the same auth as the API
+(`TestMetrics_NeedsTheSameAccessAsTheAPI`). `beacon_*`, `go_*` and
+`process_*` come from `pulse/pkg/metrics` and are the same in every app;
+the `atlas_*` figures are Atlas's own.
+
+- Figures read when asked for are in `internal/appmetrics/appmetrics.go`,
+  from the database and the services' memory. Never look at the media
+  folders there.
+- Figures counted as things happen live where they happen, behind an
+  `Instrument(reg)` that does nothing until it is called: `scan/metrics.go`,
+  `naming`, `removal`, `cleanup`.
+- `appmetrics.Calls` counts the requests to Pilot and Prism. It is also
+  the `Discoverer` the services get, because that is how it knows which
+  address is which app. A new client needs `SetTransport` in `main`.
+- Figures that read every file row (files, space, findings, duplicates)
+  are worked out at most every five minutes, with the code of the pages
+  that show them. The database has one connection.
+- A label is one of a small fixed set, or the name or id of a library or
+  app. Never a file name, path, title, address or key. Library and app
+  names can repeat, so a figure read per library or app carries the id
+  too. `app` is taken: the shared package puts it on every figure.
+- A file no app tracks is a count (`tracked_by="none"`), not a problem:
+  no name or help text may call it one.
+
+Add a line to `TestMetrics_AtlasFigures` with a new figure.
 
 ## Database access
 

@@ -29,6 +29,7 @@ import (
 	"github.com/coder/websocket"
 
 	beaconlog "github.com/beacon-stack/pulse/pkg/log"
+	"github.com/beacon-stack/pulse/pkg/metrics"
 
 	"github.com/beacon-stack/atlas/internal/api/middleware"
 	v1 "github.com/beacon-stack/atlas/internal/api/v1"
@@ -131,6 +132,7 @@ func newTestEnvWith(t *testing.T, apiKey string, settings middleware.AuthSetting
 		Removal: removal.New(sqlDB, disc, nil, logger),
 		Names:   naming.New(sqlDB, disc, naming.NewClient(nil), logger),
 		Cleanup: cleanup.New(sqlDB, disc, cleanup.NewClient(nil), logger),
+		Metrics: metrics.New(metrics.Options{App: "atlas"}),
 		// The log routes are registered only with a log system.
 		LogSystem: logSystem,
 		Static: http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
@@ -195,6 +197,7 @@ var protectedEndpoints = []struct{ method, path string }{
 	{"GET", authPath},
 	{"PUT", authPath},
 	{"GET", "/api/v1/ws"},
+	{"GET", "/metrics"},
 	{"GET", "/api/v1/sources"},
 	{"POST", "/api/v1/sources/sync"},
 	{"GET", "/api/v1/libraries"},

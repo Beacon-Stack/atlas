@@ -51,7 +51,8 @@ environment variable.
 | `ATLAS_AUTH_REQUIRED` | `disabled_for_local` | `enabled` makes everyone log in |
 | `ADVERTISE_HOST` | hostname | The name Pulse reaches Atlas by |
 
-API documentation is served at `/api/docs`.
+API documentation is served at `/api/docs`, and metrics for Prometheus at
+`/metrics` (a scraper outside the local network sends `X-Api-Key`).
 
 ## Development
 

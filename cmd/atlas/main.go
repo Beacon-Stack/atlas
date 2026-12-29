@@ -20,11 +20,13 @@ import (
 	beaconlog "github.com/beacon-stack/pulse/pkg/log"
 	"github.com/beacon-stack/pulse/pkg/log/plugins/file"
 	"github.com/beacon-stack/pulse/pkg/log/plugins/loki"
+	"github.com/beacon-stack/pulse/pkg/metrics"
 
 	"github.com/beacon-stack/atlas/internal/api"
 	"github.com/beacon-stack/atlas/internal/api/middleware"
 	v1 "github.com/beacon-stack/atlas/internal/api/v1"
 	"github.com/beacon-stack/atlas/internal/api/ws"
+	"github.com/beacon-stack/atlas/internal/appmetrics"
 	"github.com/beacon-stack/atlas/internal/config"
 	"github.com/beacon-stack/atlas/internal/core/cleanup"
 	"github.com/beacon-stack/atlas/internal/core/duplicates"
@@ -74,6 +76,10 @@ func run() error {
 		Level:   cfg.Log.Level,
 		Format:  cfg.Log.Format,
 	})
+	// What /metrics serves. The logger is wrapped first, so every line
+	// written from here on is counted by level.
+	appMetrics := metrics.New(metrics.Options{App: version.AppName, Version: version.Version, BuildTime: version.BuildTime})
+	logger = appMetrics.WrapLogger(logger)
 	slog.SetDefault(logger)
 	defer logSystem.Close(context.Background())
 	addLogSinks(logger, logSystem)
@@ -171,13 +177,27 @@ func run() error {
 	// answering /health when Pulse probes it.
 	pulseMgr := pulse.Start(cfg.Pulse, cfg.Server.Host, cfg.Server.Port, cfg.Auth.APIKey.Value(), logger)
 	defer pulseMgr.Close()
+	// Finds the apps through Pulse, and counts what they are asked.
+	apps := appmetrics.NewCalls(appMetrics.Registerer(), pulseMgr)
 
 	// ── Libraries ─────────────────────────────────────────────────────────
 	// Finds Pilot and Prism through Pulse and reads their libraries, once
 	// registration has finished and then every 15 minutes.
 	checker := sources.Checker{Roots: cfg.Media.Roots, Exclude: cfg.Media.Exclude, Timeout: 30 * time.Second}
-	sourceSvc := sources.New(database.SQL, pulseMgr, sources.NewOwnerClient(nil), checker, logger)
+	libraryClient := sources.NewOwnerClient(nil)
+	libraryClient.SetTransport(apps.Transport(appmetrics.PurposeLibraries))
+	sourceSvc := sources.New(database.SQL, apps, libraryClient, checker, logger)
 	syncCtx, stopSync := context.WithCancel(context.Background())
+	// The heartbeats to Pulse are counted once there is a connection.
+	go func() {
+		select {
+		case <-pulseMgr.Connected():
+			if integ := pulseMgr.Integration(); integ != nil {
+				integ.Client.Instrument(appMetrics.Registerer())
+			}
+		case <-syncCtx.Done():
+		}
+	}()
 	syncDone := make(chan struct{})
 	go func() {
 		defer close(syncDone)
@@ -193,17 +213,26 @@ func run() error {
 	// Reads every library folder once the libraries are known, then on a
 	// schedule. It only reads the disk.
 	scanner := scan.New(database.SQL, checker, cfg.Scan.StallTimeout, logger)
+	scanner.Instrument(appMetrics.Registerer())
 	scanner.SetProber(mediaprobe.New(ffprobePath, time.Minute), cfg.Scan.ProbeWorkers)
 	// After each listing, ask Pilot and Prism which of the files they track.
 	// Then work out which files are the same title.
-	owners := ownership.New(database.SQL, pulseMgr, ownership.NewClient(nil), logger)
+	fileClient := ownership.NewClient(nil)
+	fileClient.SetTransport(apps.Transport(appmetrics.PurposeFiles))
+	owners := ownership.New(database.SQL, apps, fileClient, logger)
 	// And what each would rename: a dry run of the app's own rename,
 	// which changes no file.
-	names := naming.New(database.SQL, pulseMgr, naming.NewClient(nil), logger)
+	nameClient := naming.NewClient(nil)
+	nameClient.SetTransport(apps.Transport(appmetrics.PurposeNames))
+	names := naming.New(database.SQL, apps, nameClient, logger)
+	names.Instrument(appMetrics.Registerer())
 	// An app that was asked to rename has changed the disk: look again.
 	names.SetAfterRename(scanner.Wake)
 	// The clutter beside a title, which its app removes on request.
-	clutter := cleanup.New(database.SQL, pulseMgr, cleanup.NewClient(nil), logger)
+	cleanupClient := cleanup.NewClient(nil)
+	cleanupClient.SetTransport(apps.Transport(appmetrics.PurposeCleanup))
+	clutter := cleanup.New(database.SQL, apps, cleanupClient, logger)
+	clutter.Instrument(appMetrics.Registerer())
 	clutter.SetAfterRemove(scanner.Wake)
 	scanner.SetAfterWalk(func(ctx context.Context) {
 		owners.Sync(ctx)
@@ -254,6 +283,23 @@ func run() error {
 		<-lateDone
 	}()
 
+	// Asks Prism or Pilot to review a file; removes nothing itself.
+	removals := removal.New(database.SQL, apps, nil, logger)
+	removals.SetTransport(apps.Transport(appmetrics.PurposeRemoval))
+	removals.Instrument(appMetrics.Registerer())
+
+	// ── Metrics ───────────────────────────────────────────────────────────
+	appMetrics.DB(database.SQL, "main")
+	appmetrics.Register(appMetrics, appmetrics.Deps{
+		DB:           database.SQL,
+		Scanner:      scanner,
+		ScanInterval: cfg.Scan.Interval,
+		FFprobe:      ffprobePath != "",
+		LastSync:     sourceSvc.Last,
+		PulseStatus:  pulseMgr.Status,
+		WSClients:    wsHub.Clients,
+	})
+
 	// ── HTTP server ───────────────────────────────────────────────────────
 	router := api.NewRouter(api.RouterConfig{
 		Auth: cfg.Auth.APIKey,
@@ -273,13 +319,13 @@ func run() error {
 		PulseStatus: pulseMgr.Status,
 		Sources:     &v1.SourcesDeps{Sources: sourceSvc, PulseEnabled: func() bool { return cfg.Pulse.URL != "" }, Scanner: scanner, DB: database.SQL},
 		Files:       &v1.FilesDeps{DB: database.SQL, Scanner: scanner},
-		// Asks Prism or Pilot to review a file; removes nothing itself.
-		Removal:    removal.New(database.SQL, pulseMgr, nil, logger),
-		Names:      names,
-		Cleanup:    clutter,
-		LogSystem:  logSystem,
-		DockerLogs: beaconlog.NewDockerLogsReader(),
-		Static:     web.ServeStatic(),
+		Metrics:     appMetrics,
+		Removal:     removals,
+		Names:       names,
+		Cleanup:     clutter,
+		LogSystem:   logSystem,
+		DockerLogs:  beaconlog.NewDockerLogsReader(),
+		Static:      web.ServeStatic(),
 	})
 
 	addr := net.JoinHostPort(cfg.Server.Host, strconv.Itoa(cfg.Server.Port))
