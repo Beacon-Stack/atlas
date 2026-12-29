@@ -13,8 +13,10 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"path/filepath"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/google/uuid"
@@ -59,6 +61,8 @@ const (
 // Outcome is what one scan of one library did.
 type Outcome struct {
 	Found, Added, Changed, Missing, Removed int
+	// HeldBack: too many files were not found, so none was marked missing.
+	HeldBack bool
 }
 
 // Scanner walks libraries and stores what it finds.
@@ -73,8 +77,12 @@ type Scanner struct {
 	// runMu lets one pass run at a time.
 	runMu sync.Mutex
 
+	// scanning is true while a pass runs.
+	scanning atomic.Bool
+
 	mu     sync.Mutex
 	status map[string]Status
+	runs   map[string]Run
 
 	wake chan struct{}
 
@@ -84,6 +92,8 @@ type Scanner struct {
 	// prober reads track details; nil leaves that stage out.
 	prober       Prober
 	probeWorkers int
+
+	metrics *scanMetrics // nil when not instrumented
 }
 
 // New builds a scanner. stall is how long the disk may stay silent
@@ -94,7 +104,7 @@ func New(db *sql.DB, checker sources.Checker, stall time.Duration, logger *slog.
 	}
 	return &Scanner{
 		db: db, q: dbgen.New(db), checker: checker, stall: stall,
-		logger: logger, now: time.Now, status: map[string]Status{}, wake: make(chan struct{}, 1),
+		logger: logger, now: time.Now, status: map[string]Status{}, runs: map[string]Run{}, wake: make(chan struct{}, 1),
 	}
 }
 
@@ -120,6 +130,17 @@ func (s *Scanner) Statuses() map[string]Status {
 		out[k] = v
 	}
 	return out
+}
+
+// Scanning reports whether a pass over the libraries is running.
+func (s *Scanner) Scanning() bool { return s.scanning.Load() }
+
+// Runs returns, per library id, how its last finished scan went. A
+// library not scanned since Atlas started is not in it.
+func (s *Scanner) Runs() map[string]Run {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return maps.Clone(s.runs)
 }
 
 func (s *Scanner) setStatus(st Status) {
@@ -154,6 +175,9 @@ func (s *Scanner) Run(ctx context.Context, ready <-chan struct{}, interval time.
 func (s *Scanner) ScanAll(ctx context.Context) {
 	s.runMu.Lock()
 	defer s.runMu.Unlock()
+	s.scanning.Store(true)
+	defer s.scanning.Store(false)
+	began := s.now()
 	libs, err := s.q.ListLibraries(ctx)
 	if err != nil {
 		s.logger.Warn("scan: could not list the libraries", "error", err)
@@ -163,7 +187,14 @@ func (s *Scanner) ScanAll(ctx context.Context) {
 		if ctx.Err() != nil {
 			return
 		}
+		started := s.now()
 		out, err := s.scanLibrary(ctx, lib)
+		if !errors.Is(err, context.Canceled) {
+			s.metrics.scanned(lib.ID, out, err)
+			s.mu.Lock()
+			s.runs[lib.ID] = Run{Started: started, Finished: s.now(), Found: out.Found}
+			s.mu.Unlock()
+		}
 		switch {
 		case errors.Is(err, context.Canceled):
 			return
@@ -188,6 +219,9 @@ func (s *Scanner) ScanAll(ctx context.Context) {
 			break
 		}
 		ok, failed, err := s.probeLibrary(ctx, lib)
+		if ctx.Err() == nil {
+			s.metrics.details(lib.ID, ok, failed, err)
+		}
 		switch {
 		case ctx.Err() != nil:
 			return
@@ -203,10 +237,16 @@ func (s *Scanner) ScanAll(ctx context.Context) {
 		}
 		s.fingerprint(ctx, lib)
 	}
+	if ctx.Err() == nil {
+		s.metrics.pass(s.now().Sub(began))
+	}
 }
 
 func (s *Scanner) fingerprint(ctx context.Context, lib dbgen.Library) {
 	done, err := s.fingerprintLibrary(ctx, lib)
+	if ctx.Err() == nil {
+		s.metrics.fingerprints(lib.ID, done, err)
+	}
 	switch {
 	case ctx.Err() != nil:
 	case err != nil:
@@ -352,6 +392,7 @@ func (s *Scanner) store(ctx context.Context, lib dbgen.Library, files []found, b
 
 	scanErr := ""
 	if massGone {
+		out.HeldBack = true
 		scanErr = fmt.Sprintf("%d of %d files were not found. That is too many to be believed at once, so none was marked missing. If they really are gone, Atlas goes on listing them for now.", newlyGone, present)
 	}
 	if err := s.q.SetLibraryScanResult(ctx, dbgen.SetLibraryScanResultParams{At: &now, Error: scanErr, ID: lib.ID}); err != nil {

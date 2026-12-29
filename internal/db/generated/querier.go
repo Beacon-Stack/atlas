@@ -9,12 +9,19 @@ import (
 )
 
 type Querier interface {
+	// Every file on record, counted by what /metrics splits them by. Each
+	// name of a hard-linked file counts, with its size.
+	CountFilesForMetrics(ctx context.Context) ([]CountFilesForMetricsRow, error)
+	// Files their app would rename, of those the last scan found.
+	CountNameProposalsBySource(ctx context.Context) ([]CountNameProposalsBySourceRow, error)
 	// Files of other titles the app has below a folder. dir is absolute and
 	// has no slash at its end.
 	CountOtherTitlesBelow(ctx context.Context, arg CountOtherTitlesBelowParams) (int64, error)
 	CountOwnerStatesByLibrary(ctx context.Context) ([]CountOwnerStatesByLibraryRow, error)
 	// Records whose file Atlas has not found, per source.
 	CountRecordsWithoutFile(ctx context.Context) ([]CountRecordsWithoutFileRow, error)
+	CountRemovalRequests(ctx context.Context) ([]CountRemovalRequestsRow, error)
+	CountUnreadableFoldersByLibrary(ctx context.Context) ([]CountUnreadableFoldersByLibraryRow, error)
 	CountUntrackedVideos(ctx context.Context) (int64, error)
 	CountVideosByCodec(ctx context.Context) ([]CountVideosByCodecRow, error)
 	CountVideosByHDR(ctx context.Context) ([]CountVideosByHDRRow, error)
